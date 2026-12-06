@@ -66,6 +66,7 @@ async function run(browserType,name){
     assert.equal((await readFocused()).getPageCount(),1);
     const idsBefore=await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id));
     await openFocused("extract");
+    assert.equal(await page.locator("#downloads a[download]").count(),0,"previous tool output must not remain in the new tool");
     assert.ok(await page.locator("#exportAll").isHidden());assert.ok(await page.locator("#exportSelected").isVisible());
     await page.locator("#exportSelected").click();await page.waitForFunction(()=>!document.querySelector("#exportSelected").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     assert.equal((await readFocused()).getPageCount(),1);
@@ -83,7 +84,7 @@ async function run(browserType,name){
     await page.locator("#printMode").selectOption("booklet");
     await page.locator("#printAdvanced > summary").click();await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
     await openFocused("metadata");await page.locator("#metaMode").selectOption("strip");assert.match(await page.locator("#exportSettingsText").innerText(),/Metadatos: eliminar/);
-    await openFocused("number");await page.locator("#numberPages").check();assert.match(await page.locator("#exportSettingsText").innerText(),/Numeración activada/);await page.locator("#numberPages").uncheck();
+    await openFocused("number");assert.ok(await page.locator("#exportAll").isDisabled());await page.locator("#numberPages").check();assert.match(await page.locator("#exportSettingsText").innerText(),/Numeración activada/);assert.ok(!(await page.locator("#exportAll").isDisabled()));await page.locator("#numberPages").uncheck();
     await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);
     assert.ok((await page.locator(".page-source").nth(1).innerText()).includes("editada"));await page.locator("#undo").click();
     assert.ok(!(await page.locator(".page-source").nth(1).innerText()).includes("editada"));

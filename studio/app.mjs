@@ -701,6 +701,10 @@ function syncWorkspaceLayout(resetPanels=false){
   $("exportSelected").hidden=!combined&&activeTool!=="organize"&&activeTool!=="extract";
   $("exportSelected").classList.toggle("primary",!combined&&activeTool==="extract");
   $("saveHeading").textContent=activeTool==="extract"&&!combined?"Guardar selección":"Guardar resultado";
+  $("exportAll").textContent=!combined&&activeTool==="number"?"Guardar PDF numerado":"Guardar PDF";
+  if(!combined&&activeTool==="number"&&!$("numberPages").checked)$("exportAll").disabled=true;
+  $("saveHint").textContent=t.edit&&!combined?"Se guardan los cambios que hayas aplicado; la vista previa no modifica el documento.":!combined&&activeTool==="interleave"?"Aplica el intercalado antes de guardar.":"";
+  $("saveHint").hidden=!$("saveHint").textContent;
   $("dropTitle").textContent=activeTool==="imagepdf"?"Añadir imágenes":activeTool==="interleave"?"Añadir anversos y reversos":"Añadir PDF o imágenes";
   $("dropHint").textContent=sources.size?"Añadir más archivos a los documentos abiertos":"Selecciona o arrastra archivos";
   if(resetPanels){
@@ -723,11 +727,15 @@ function syncWorkspaceLayout(resetPanels=false){
   $("exportSettingsText").textContent=settings.join(" · ");
   $("resultPlaceholder").hidden=!!$("downloads").children.length;
   $("openWorkspaceNote").hidden=!model.pages.length;
-  $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Cambiar de herramienta conserva el documento y sus ediciones.";
+  $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Al cambiar de herramienta se conservan las ediciones; las descargas pendientes se sustituyen.";
 }
 function openTool(tool){
   if(busy||!Object.hasOwn(TOOLS,tool)||tool==="protect"&&!qpdfAvailable)return;
-  clearPasswords();annotationEditor?.exitExpanded();activeTool=tool;const t=TOOLS[tool];
+  clearPasswords();annotationEditor?.exitExpanded();
+  // Result links belong to the tool that generated them. In particular, never
+  // present a previous plaintext export as the result of the protection tool.
+  if(activeTool!==tool){clearDownloads();status("");}
+  activeTool=tool;const t=TOOLS[tool];
   $("home").hidden=true;$("workspace").hidden=false;$("homeButton").hidden=false;
   if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;
   syncWorkspaceLayout(true);refresh();window.scrollTo(0,0);
