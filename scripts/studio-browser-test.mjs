@@ -450,6 +450,21 @@ async function run(browserType,name){
     await page.locator("#exportAll").click();await ready(1);
     const baseline=await outputBytes();
     await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await page.locator("#ocrPsm").selectOption("6");
+    // Cancel once the local recognition engine starts loading, not just
+    // before entering the operation. Then run the same scan successfully.
+    const cancelled=await page.evaluate(()=>new Promise((resolve,reject)=>{
+      const result=document.querySelector("#ocrResult"),button=document.querySelector("#ocrCancel");
+      const observer=new MutationObserver(()=>{
+        if(/Cargando modelos locales|Reconociendo texto|Preparando OCR/.test(result.textContent)&&!button.disabled){observer.disconnect();clearTimeout(timer);button.click();resolve(true);}
+      });
+      const timer=setTimeout(()=>{observer.disconnect();reject(Error("OCR did not reach a cancellable phase"));},60000);
+      observer.observe(result,{childList:true,subtree:true,characterData:true});
+      document.querySelector("#ocrRun").click();
+    }));
+    assert.equal(cancelled,true);await page.waitForFunction(()=>!document.querySelector("#ocrRun").disabled,{},{timeout:60000});
+    assert.match(await page.locator("#ocrResult").innerText(),/OCR cancelado/);
+    assert.equal(await page.locator("#downloads a[download]").count(),0);
+    assert.equal(await page.locator(".page-card").count(),2);
     await page.locator("#ocrRun").click();
     await page.waitForFunction(()=>!document.querySelector("#ocrRun").disabled,{},{timeout:240000});
     const ocrReport=await page.locator("#ocrResult").innerText();assert.match(ocrReport,/1 páginas reconocidas · 1 con texto existente/);
@@ -479,13 +494,25 @@ async function run(browserType,name){
       await page.locator("#homeButton").click();await page.locator('[data-tool="protect"]').click();
       await page.locator("#protectPassword").fill("Test-password-42");await page.locator("#protectConfirm").fill("does-not-match");
       await page.locator("#protectRun").click();assert.match(await page.locator("#protectResult").innerText(),/no coinciden/);
-      await page.locator("#protectConfirm").fill("Test-password-42");await page.locator("#protectRun").click();
+      await page.locator("#protectConfirm").fill("Test-password-42");
+      // Cancel synchronously after entering the operation (before the
+      // composed PDF can finish). No plaintext or stale ciphertext may leak.
+      await page.evaluate(()=>{document.querySelector("#protectRun").click();document.querySelector("#protectCancel").click();});
+      await page.waitForFunction(()=>!document.querySelector("#protectPassword").disabled,{},{timeout:60000});
+      assert.match(await page.locator("#protectResult").innerText(),/Cifrado cancelado/);
+      assert.equal(await page.locator("#downloads a[download]").count(),0);
+      assert.equal(await page.locator("#protectPassword").inputValue(),"");assert.equal(await page.locator(".page-card").count(),2);
+      await page.locator("#protectPassword").fill("Test-password-42");await page.locator("#protectConfirm").fill("Test-password-42");await page.locator("#protectRun").click();
       await page.waitForFunction(()=>!document.querySelector("#protectPassword").disabled,{},{timeout:130000});
       assert.match(await page.locator("#protectResult").innerText(),/AES-256 verificado/);
       assert.equal(await page.locator("#downloads a[download]").count(),1);
       assert.equal(await page.locator("#downloads a[download]").innerText(),"Libellus_protegido.pdf");
       assert.equal(await page.locator("#protectPassword").inputValue(),"");assert.equal(await page.locator("#protectConfirm").inputValue(),"");
       const secured=await outputBytes();await assert.rejects(()=>PDFDocument.load(secured),/encrypted/i);
+      await page.locator("#files").setInputFiles({name:"protegido.pdf",mimeType:"application/pdf",buffer:Buffer.from(secured)});
+      await page.waitForFunction(()=>!document.querySelector("#files").disabled);
+      assert.match(await page.locator("#status").innerText(),/PDF cifrado/);assert.equal(await page.locator(".page-card").count(),2);assert.match(await page.locator("#counts").innerText(),/1 documento/);
+      assert.equal(await page.locator("#downloads a[download]").count(),1);
       await mkdir(".qa-studio",{recursive:true});const path=".qa-studio/secured-"+name+".pdf",plain=".qa-studio/unlocked-"+name+".pdf";
       await writeFile(path,secured);
       const cmd=(...args)=>execFileSync("qpdf",args,{encoding:"utf8"});
