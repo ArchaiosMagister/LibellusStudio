@@ -171,7 +171,7 @@ html[data-theme=dark] #workspace {
 #workspace .action-row>.quiet-action {color:var(--muted);font-weight:500}
 #workspace .action-row>.primary:only-child {flex:0 1 auto;min-width:min(210px,100%)}
 #workspace #normalExport .action-row {padding-top:3px;margin-top:8px;border-top:0}
-#workspace button:not(:disabled):active {transform:translateY(1px)}
+#workspace .action-row button:not(:disabled):active {transform:translateY(1px)}
 #workspace :is(#delete,#bookmarkRemove,#clearEdits,#annotationClear,#reset,#profileDelete,#forgetFont) {border-style:solid}
 #workspace #delete:not(:disabled),#workspace #bookmarkRemove:not(:disabled),#workspace #annotationClear:not(:disabled) {color:var(--fg)}
 #workspace .annotation-tools {
@@ -250,7 +250,7 @@ html[data-theme=dark] #workspace {
   #workspace .workspace-actions>button {flex:1 1 auto}
 }
 @media(any-hover:hover) {
-  #workspace button:not(:disabled):not(.primary):hover,#workspace label.check:not(:has(input:disabled)):hover {
+  #workspace button:not(:disabled):not(.primary):not(.crop-handle):not(.thumbnail):hover,#workspace label.check:not(:has(input:disabled)):hover {
     border-color:var(--accent);background:var(--hover-surface)
   }
   #workspace label.check:has(input:checked):hover,#workspace .annotation-tools button[aria-pressed=true]:hover {background:var(--option-selected)}
@@ -258,7 +258,7 @@ html[data-theme=dark] #workspace {
   #workspace .download a:hover {color:var(--accent);border-color:var(--accent)}
 }
 @media(prefers-reduced-motion:reduce) {
-  #workspace button:not(:disabled):active {transform:none}
+  #workspace .action-row button:not(:disabled):active {transform:none}
 }
 /* A full-screen editor must retain its safe-area padding after panel polish. */
 #workspace .annotation-expanded {
@@ -268,3 +268,8 @@ html[data-theme=dark] #workspace {
 @media(max-width:480px),(any-pointer:coarse) {
   #workspace .annotation-expanded {padding-top:calc(44px + env(safe-area-inset-top,0px))}
 }
+
+/* Preserve focused routing and exact drag-control geometry. */
+#workspace[data-layout=focused] .fields>.operation-choice{display:none}
+#workspace .crop-handle{border-radius:50%;transform:translate(-50%,-50%)}
+#workspace .thumbnail{border-radius:3px}
