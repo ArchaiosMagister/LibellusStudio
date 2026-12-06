@@ -511,7 +511,7 @@ async function run(browserType,name){
       const secured=await outputBytes();await assert.rejects(()=>PDFDocument.load(secured),/encrypted/i);
       await page.locator("#files").setInputFiles({name:"protegido.pdf",mimeType:"application/pdf",buffer:Buffer.from(secured)});
       await page.waitForFunction(()=>!document.querySelector("#files").disabled);
-      assert.match(await page.locator("#status").innerText(),/PDF cifrado/);assert.equal(await page.locator(".page-card").count(),2);assert.match(await page.locator("#counts").innerText(),/1 documento/);
+      assert.match(await page.locator("#status").innerText(),/PDF cifrado: abre una copia autorizada/);assert.doesNotMatch(await page.locator("#status").innerText(),/estructura dañada/);assert.equal(await page.locator(".page-card").count(),2);assert.match(await page.locator("#counts").innerText(),/1 documento/);
       assert.equal(await page.locator("#downloads a[download]").count(),1);
       await mkdir(".qa-studio",{recursive:true});const path=".qa-studio/secured-"+name+".pdf",plain=".qa-studio/unlocked-"+name+".pdf";
       await writeFile(path,secured);

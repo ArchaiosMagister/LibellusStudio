@@ -658,6 +658,24 @@ function startDrag(e,id,handle){
   };
   handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=finish;
 }
+// An encrypted object stream can fail strict pdf-lib parsing before the
+// trailer's Encrypt entry is inspected. On rejection only, ask the
+// independent renderer whether it requires a password. Never accept a file
+// rejected by the strict parser, even if the renderer can recover it.
+async function rejectedImportMessage(source,error){
+  const encrypted="PDF cifrado: abre una copia autorizada sin contraseña antes de importarla.";
+  if(error?.name==="EncryptedPDFError"||/encrypted/i.test(String(error?.message)))return encrypted;
+  let probe;
+  try{
+    const r=await renderer();
+    probe=await r.openRendered(await source.arrayBuffer());
+  }catch(e){
+    if(e?.name==="PasswordException")return encrypted;
+  }finally{
+    if(probe)try{await probe.destroy();}catch{}
+  }
+  return "PDF ilegible o con estructura dañada: "+(error?.message||"No se pudo analizar el archivo.");
+}
 async function add(files){
   if(busy||!files.length)return;setBusy(true);const added=[],errors=[];let limited=0,pending=0,totalBytes=[...sources.values()].reduce((sum,s)=>sum+s.file.size,0);
   const maxFile=100*1024*1024,maxTotal=200*1024*1024;
@@ -678,7 +696,7 @@ async function add(files){
           // Avoid silently discarding malformed objects or changing Info
           // while reading an original. A rejected file does not enter history.
           doc=await window.PDFLib.PDFDocument.load(await source.arrayBuffer(),{throwOnInvalidObject:true,updateMetadata:false});
-        }catch(e){if(/encrypted/i.test(String(e.message)))throw Error("PDF cifrado: abre una copia autorizada sin contraseña antes de importarla.");throw Error("PDF ilegible o con estructura dañada: "+e.message);}
+        }catch(e){throw Error(await rejectedImportMessage(source,e));}
         if(!doc.getPageCount())throw Error("PDF vacío.");
         if(model.pages.length+pending+doc.getPageCount()>MAX_WORKSPACE_PAGES)throw Error("Máximo "+MAX_WORKSPACE_PAGES+" páginas abiertas.");
         // Reject malformed page geometry at import, not after changing the workspace.
