@@ -8,12 +8,14 @@ export function createAnnotationEditor(api){
   const current=()=>pages().find(p=>p.id===id)||null;
   const note=text=>{$("annotationMessage").textContent=text;};
   const allButtons=()=>panel.querySelectorAll("button,input,textarea,select");
+  function visible(){return panel.open&&!panel.classList.contains("inactive-tool")&&panel.getClientRects().length>0;}
+  function cancelGesture(){const g=gesture;gesture=null;if(g&&overlay.hasPointerCapture(g.pointer))overlay.releasePointerCapture(g.pointer);eraseGhost();}
   function dropPreview(){
-    gesture=null;shown=null;dims=null;for(const c of $("annotationPreview").querySelectorAll("canvas"))c.width=c.height=1;
+    cancelGesture();shown=null;dims=null;for(const c of $("annotationPreview").querySelectorAll("canvas"))c.width=c.height=1;
     $("annotationPreview").replaceChildren();overlay.width=overlay.height=1;$("annotationViewport").hidden=true;
   }
   function exitExpanded(){
-    expanded=false;panel.classList.remove("annotation-expanded");document.body.classList.remove("annotation-expanded-body");$("annotationExpand").textContent="Pantalla completa";
+    cancelGesture();expanded=false;panel.classList.remove("annotation-expanded");document.body.classList.remove("annotation-expanded-body");$("annotationExpand").textContent="Pantalla completa";
   }
   function reset(){
     dropPreview();exitExpanded();id=null;asset=null;zoom=1;kind="pan";$("markImageName").textContent="Sin imagen seleccionada.";$("markText").value="";note("");
@@ -27,6 +29,7 @@ export function createAnnotationEditor(api){
     const list=pages();
     if(!current())id=list[0]?.id||null;
     const p=current(),n=list.length,index=list.findIndex(q=>q.id===id),busy=api.busy();
+    if(gesture&&(busy||!visible()||shown!==p))cancelGesture();
     if(shown&&shown!==p)dropPreview();
     $("annotationPage").max=Math.max(1,n);$("annotationPage").value=index>=0?index+1:1;$("annotationTotal").textContent=n;
     for(const e of allButtons())e.disabled=busy||!p;
@@ -52,7 +55,7 @@ export function createAnnotationEditor(api){
     setZoom(zoom);
   }
   async function show(nextId=id){
-    if(api.busy())return;
+    if(api.busy()||!visible())return;
     if(nextId)id=nextId;
     const p=current();if(!p){refresh();return;}
     dropPreview();api.setBusy(true);note("Cargando página…");
@@ -73,7 +76,7 @@ export function createAnnotationEditor(api){
   }
   function goto(index){if(api.busy())return;const p=pages()[index];if(p)void show(p.id);else refresh();}
   function switchKind(value){
-    if(api.busy()||!Object.hasOwn(names,value))return;kind=value;gesture=null;
+    if(api.busy()||!Object.hasOwn(names,value))return;cancelGesture();kind=value;
     $("markColor").value=value==="highlight"?"#ffe13a":value==="text"?"#000000":"#bb2835";
     $("markOpacity").value=value==="highlight"?"35":"100";$("markStroke").value=value==="underline"?"1.5":"2";
     eraseGhost();refresh();note("");
@@ -155,14 +158,15 @@ export function createAnnotationEditor(api){
   $("markFont").onchange=refresh;
   $("markImage").onchange=async e=>{
     const file=e.target.files[0];e.target.value="";if(!file||api.busy())return;
-    api.setBusy(true);
-    try{asset=await api.importImage(file);$("markImageName").textContent=asset.name+(asset.limited?" · resolución reducida":"");note("Imagen lista. Delimita su área.");}catch(error){note(error.message);}finally{api.setBusy(false);}
+    // A failed replacement must not leave the previous image armed.
+    cancelGesture();asset=null;$("markImageName").textContent="Sin imagen seleccionada.";api.releaseUnusedImages();api.setBusy(true);
+    try{asset=await api.importImage(file);$("markImageName").textContent=asset.name+(asset.limited?" · resolución reducida":"");note("Imagen lista. Delimita su área.");}catch(error){note(error.message+" Selecciona otra imagen.");}finally{api.setBusy(false);}
   };
   $("annotationUndo").onclick=()=>void change(()=>api.model().undo());$("annotationRedo").onclick=()=>void change(()=>api.model().redo());
   $("annotationClear").onclick=()=>{if(current()&&confirm("¿Quitar todas las anotaciones de esta página? Se conservan sus otros cambios."))void change(()=>api.model().clearAnnotations(id));};
   $("annotationZoomOut").onclick=()=>{setZoom(zoom-.25);refresh();};$("annotationZoomIn").onclick=()=>{setZoom(zoom+.25);refresh();};$("annotationZoomReset").onclick=()=>{setZoom(1);refresh();};
   $("annotationExpand").onclick=()=>{if(expanded)exitExpanded();else{expanded=true;panel.classList.add("annotation-expanded");document.body.classList.add("annotation-expanded-body");$("annotationExpand").textContent="Salir";}};
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&expanded)exitExpanded();});
-  panel.addEventListener("toggle",()=>{if(!panel.open)exitExpanded();else if(!shown&&pages().length&&!api.busy())void openSelected();});
-  return {refresh,reset,openSelected,exitExpanded};
+  panel.addEventListener("toggle",()=>{if(!visible())exitExpanded();else if(!shown&&pages().length&&!api.busy())void openSelected();});
+  return {refresh,reset,openSelected,exitExpanded,assetId:()=>asset?.id};
 }

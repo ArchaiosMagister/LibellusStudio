@@ -9,8 +9,11 @@ export function loadOCR(){
   if(window.Tesseract)return Promise.resolve(window.Tesseract);
   return library??=(new Promise((resolve,reject)=>{
     const script=document.createElement("script");script.src=new URL("tesseract.min.js",base).href;
-    script.onload=()=>window.Tesseract?resolve(window.Tesseract):reject(Error("Motor OCR no disponible."));
-    script.onerror=()=>reject(Error("No se pudo cargar el motor OCR local."));
+    let finished=false;
+    const finish=(error)=>{if(finished)return;finished=true;clearTimeout(timer);script.onload=script.onerror=null;script.remove();if(error)reject(error);else resolve(window.Tesseract);};
+    const timer=setTimeout(()=>finish(Error("No se pudo cargar el motor OCR local a tiempo.")),40000);
+    script.onload=()=>finish(window.Tesseract?null:Error("Motor OCR no disponible."));
+    script.onerror=()=>finish(Error("No se pudo cargar el motor OCR local."));
     document.head.append(script);
   })).catch(e=>{library=null;throw e;});
 }
@@ -32,14 +35,16 @@ export async function recognizeDocument(PDFLib,document,{languages,dpi=200,skipT
   let worker=null,closed=false,processed=0,skipped=0,empty=0,limited=0,index=0,confidence=0;
   let rejectWorker;const workerError=new Promise((_,reject)=>{rejectWorker=reject;});workerError.catch(()=>{});
   const job=(promise,ms,label)=>guarded(Promise.race([promise,workerError]),signal,ms,label);
+  const report=p=>{if(!closed&&!signal?.aborted)progress(p);};
+  const checkCancelled=()=>{if(signal?.aborted)throw Error("OCR cancelado.");};
   try{
     async function ensureWorker(){
       if(worker)return worker;
-      progress({page:index+1,total:rendered.numPages,status:"Cargando modelos locales",fraction:0});
+      checkCancelled();report({page:index+1,total:rendered.numPages,status:"Cargando modelos locales",fraction:0});
       const t=await guarded(loadOCR(),signal,45000,"Carga del motor");
-      const init=t.createWorker(languages,1,{workerPath:new URL("worker.min.js",base).href,corePath:new URL("core",base).href,langPath:new URL("langs",base).href,gzip:false,cacheMethod:"none",workerBlobURL:false,errorHandler:e=>rejectWorker(Error("Motor OCR: "+(e?.message||String(e)))),logger:m=>progress({page:index+1,total:rendered.numPages,status:m.status==="recognizing text"?"Reconociendo texto":"Preparando OCR",fraction:Number(m.progress)||0})});
+      const init=t.createWorker(languages,1,{workerPath:new URL("worker.min.js",base).href,corePath:new URL("core",base).href,langPath:new URL("langs",base).href,gzip:false,cacheMethod:"none",workerBlobURL:false,errorHandler:e=>rejectWorker(Error("Motor OCR: "+(e?.message||String(e)))),logger:m=>report({page:index+1,total:rendered.numPages,status:m.status==="recognizing text"?"Reconociendo texto":"Preparando OCR",fraction:Number(m.progress)||0})});
       // If initialization finishes after a cancellation or timeout, release it.
-      init.then(w=>{if(closed)void w.terminate();},()=>{});
+      init.then(w=>{if(closed)void w.terminate().catch(()=>{});},()=>{});
       worker=await job(init,120000,"Inicialización OCR");
       await job(worker.setParameters({tessedit_pageseg_mode:psm}),30000,"Configuración OCR");
       return worker;
@@ -49,11 +54,12 @@ export async function recognizeDocument(PDFLib,document,{languages,dpi=200,skipT
       const p=await rendered.getPage(index+1);
       let existing="";
       try{const content=await p.getTextContent({disableNormalization:true});existing=content.items.map(x=>typeof x.str==="string"?x.str+(x.hasEOL?"\n":" "):"").join("").trim();}finally{p.cleanup();}
+      checkCancelled();
       // Do not add a duplicate text layer to pages that have native text.
       if(skipText&&/\p{L}|\p{N}/u.test(existing)){skipped++;parts.push("--- Página "+(index+1)+" (texto existente) ---\n"+existing+"\n");continue;}
       const engine=await ensureWorker(),frame=await renderDpi(rendered,index,dpi,false);
       try{
-        if(frame.limited)limited++;
+        checkCancelled();if(frame.limited)limited++;
         const realDpi=Math.round(frame.c.width/frame.w*72);
         await job(engine.setParameters({user_defined_dpi:String(realDpi)}),30000,"Resolución OCR");
         const response=await job(engine.recognize(frame.c,{pdfTitle:"OCR Libellus",pdfTextOnly:true},{text:true,pdf:searchable}),180000,"Reconocimiento de página");
@@ -72,6 +78,6 @@ export async function recognizeDocument(PDFLib,document,{languages,dpi=200,skipT
         }
       }finally{disposeCanvas(frame.c);}
     }
-    return {text:parts.join("\n"),processed,skipped,empty,limited,confidence:processed?confidence/processed:0};
+    checkCancelled();return {text:parts.join("\n"),processed,skipped,empty,limited,confidence:processed?confidence/processed:0};
   }finally{closed=true;if(worker)await worker.terminate().catch(()=>{});await rendered.destroy();}
 }

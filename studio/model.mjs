@@ -3,6 +3,19 @@ export const MAX_WORKSPACE_PAGES=2000;
 export class Workspace{
   constructor(limit=60){this.pages=[];this.selected=new Set();this.past=[];this.future=[];this.next=1;this.limit=limit;}
   snapshot(){return {pages:this.pages,selected:new Set(this.selected)};}
+  // References in both history directions are live. Only assets that
+  // cannot be reached by any undo/redo operation may be released.
+  resourceUsage(){
+    const sources=new Set(),images=new Set(),seen=new Set();
+    for(const pages of [this.pages,...this.past.map(s=>s.pages),...this.future.map(s=>s.pages)]){
+      for(const p of pages){
+        if(seen.has(p))continue;seen.add(p);
+        if(p.source!==null)sources.add(p.source);
+        for(const op of p.ops||[])if(op.type==="annotation"&&op.kind==="image")images.add(op.asset);
+      }
+    }
+    return {sources,images};
+  }
   restore(s){this.pages=s.pages;this.selected=new Set(s.selected);}
   change(pages,selected=this.selected){
     if(pages.length>MAX_WORKSPACE_PAGES)throw Error("Máximo "+MAX_WORKSPACE_PAGES+" páginas en el espacio de trabajo.");

@@ -6,7 +6,29 @@ import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
 import {PDFDocument,rgb} from "pdf-lib";
 const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
-const server=createServer(async(req,res)=>{try{const u=new URL(req.url,"http://localhost"),prefix=Object.keys(roots).find(k=>u.pathname.startsWith(k));if(!prefix){res.writeHead(404).end();return;}const root=roots[prefix],path=resolve(root,decodeURIComponent(u.pathname.slice(prefix.length))||"index.html");if(!path.startsWith(root+sep)){res.writeHead(403).end();return;}const bytes=await readFile(path);res.writeHead(200,{"Content-Type":types[extname(path)]||"application/octet-stream","Cache-Control":"no-cache"});res.end(bytes);}catch{res.writeHead(404).end();}});
+const studioBuild=JSON.parse(await readFile(resolve(roots["/LibellusStudio/"],"build-info.json"),"utf8"));
+const upgradeId=studioBuild.build==="f".repeat(20)?"e".repeat(20):"f".repeat(20);
+let studioRevision=1;
+const server=createServer(async(req,res)=>{
+  try{
+    const u=new URL(req.url,"http://localhost"),prefix=Object.keys(roots).find(k=>u.pathname.startsWith(k));
+    if(!prefix){res.writeHead(404).end();return;}
+    const root=roots[prefix],upgrade=prefix==="/LibellusStudio/"&&studioRevision===2;
+    let rel=decodeURIComponent(u.pathname.slice(prefix.length))||"index.html";
+    if(upgrade&&rel.startsWith("assets/")){
+      if(!rel.startsWith("assets/"+upgradeId+"/")){res.writeHead(404).end();return;}
+      rel=rel.replace("assets/"+upgradeId+"/","assets/"+studioBuild.build+"/");
+    }
+    const path=resolve(root,rel);if(!path.startsWith(root+sep)){res.writeHead(403).end();return;}
+    let bytes=await readFile(path);
+    if(upgrade&&["index.html","sw.js","build-info.json","manifest.webmanifest","release-manifest.json"].includes(rel)){
+      let content=bytes.toString().replaceAll(studioBuild.build,upgradeId);
+      if(rel==="index.html")content=content.replace("</footer>","<span id=\"qaUpgradeMarker\">Actualización de prueba</span></footer>");
+      bytes=Buffer.from(content);
+    }
+    res.writeHead(200,{"Content-Type":types[extname(path)]||"application/octet-stream","Cache-Control":"no-cache"});res.end(bytes);
+  }catch{res.writeHead(404).end();}
+});
 await new Promise(r=>server.listen(0,"127.0.0.1",r));const origin="http://127.0.0.1:"+server.address().port,url=origin+"/LibellusStudio/";
 const sample=await PDFDocument.create();for(const [i,color] of [rgb(1,0,0),rgb(0,1,0),rgb(0,0,1)].entries()){const p=sample.addPage([200+i*10,300]);p.drawRectangle({x:0,y:0,width:p.getWidth(),height:p.getHeight(),color});}
 const file={name:"sample.pdf",mimeType:"application/pdf",buffer:Buffer.from(await sample.save())};
@@ -15,6 +37,7 @@ const textDoc=await PDFDocument.create();
 for(let i=0;i<2;i++){const p=textDoc.addPage([240,320]);p.drawText("Texto del cuaderno para revisar",{x:30,y:170,size:10});}
 const textFile={name:"cuaderno.pdf",mimeType:"application/pdf",buffer:Buffer.from(await textDoc.save())};
 async function run(browserType,name){
+  studioRevision=1;
   const browser=await browserType.launch({headless:true}),context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:"dark",acceptDownloads:true}),page=await context.newPage(),errors=[],requests=[];
   page.on("pageerror",e=>errors.push(e.message));page.on("request",r=>requests.push(r.url()));
   try{
@@ -92,26 +115,49 @@ async function run(browserType,name){
     await page.locator("#convertRun").click();await page.waitForFunction(()=>!document.querySelector("#convertRun").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const readFocused=async()=>PDFDocument.load(Uint8Array.from(await page.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
     assert.equal((await readFocused()).getPageCount(),1);
+    // A selected result must not remain available for a changed selection.
+    await page.locator(".page-card input").nth(0).check();
+    assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await page.locator(".page-card input").nth(0).uncheck();
     const idsBefore=await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id));
     await openFocused("extract");
     assert.equal(await page.locator("#downloads a[download]").count(),0,"previous tool output must not remain in the new tool");
     assert.ok(await page.locator("#exportAll").isHidden());assert.ok(await page.locator("#exportSelected").isVisible());
     await page.locator("#exportSelected").click();await page.waitForFunction(()=>!document.querySelector("#exportSelected").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     assert.equal((await readFocused()).getPageCount(),1);
+    await page.locator(".page-card input").nth(2).check();assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await page.locator(".page-card input").nth(2).uncheck();
     await openFocused("crop");
     assert.ok(await page.locator("#cropOptions").isVisible());assert.ok(await page.locator("#resizeOptions").isHidden());assert.ok(await page.locator("#watermarkOptions").isHidden());
     await captureOptions("crop-dark-tablet");
-    await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#applyEdit").click();
+    await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#editPreview").click();
+    await page.waitForFunction(()=>document.querySelector("#editAfter canvas")&&!document.querySelector("#editPreview").disabled);
+    await page.locator("#cropLeft").fill("6");
+    assert.equal(await page.locator("#editAfter canvas").count(),0);assert.equal(await page.locator("#editBefore canvas").count(),1);
+    assert.match(await page.locator("#editAfterState").innerText(),/Ajustes modificados/);
+    await page.locator("#cropLeft").fill("5");await page.locator("#applyEdit").click();
     await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled&&document.querySelectorAll(".page-source")[1].textContent.includes("editada"));
     await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const croppedFocused=await readFocused();assert.equal(croppedFocused.getPage(0).getWidth(),200);assert.ok(Math.abs(croppedFocused.getPage(1).getWidth()-(210-5*72/25.4))<.01);
     await openFocused("booklet");assert.ok(await page.locator("#printCutRow").isHidden());
     assert.ok(!(await page.locator("#printAdvanced").evaluate(e=>e.open)));
     await page.locator("#printInput").selectOption("double");assert.ok(await page.locator("#printCutRow").isVisible());
+    await page.locator("#printCut").fill("");
     await page.locator("#printInput").selectOption("single");assert.ok(await page.locator("#printCutRow").isHidden());
+    await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),2);
     await page.locator("#printMode").selectOption("split");assert.ok(await page.locator("#printInputRow").isHidden());assert.ok(await page.locator("#printCutRow").isVisible());
-    await page.locator("#printMode").selectOption("booklet");
-    await page.locator("#printAdvanced > summary").click();await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
+    await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled);
+    assert.match(await page.locator("#status").innerText(),/Revisa los valores/);assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await page.locator("#printCut").fill("50");await page.locator("#printMode").selectOption("booklet");
+    await page.locator("#printAdvanced > summary").click();
+    await page.locator("#margin").fill("0.3");await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled);
+    assert.match(await page.locator("#status").innerText(),/Revisa los valores/);assert.equal(await page.locator("#downloads a[download]").count(),0);
+    // Calibration overrides margins/cut, so unrelated invalid draft inputs
+    // must not prevent generating the independent calibration sheet.
+    await page.locator("#calibrate").click();await page.waitForFunction(()=>!document.querySelector("#calibrate").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),4);await page.locator("#margin").fill("0");
+    await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
     const checkStyle=await page.locator("#printManualRow").evaluate(e=>({border:getComputedStyle(e).borderColor,accent:getComputedStyle(e.querySelector("input")).accentColor,background:getComputedStyle(e).backgroundColor}));
     assert.equal(checkStyle.border,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
     await captureOptions("booklet-advanced-dark-tablet");
@@ -125,11 +171,41 @@ async function run(browserType,name){
     await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);
     assert.ok((await page.locator(".page-source").nth(1).innerText()).includes("editada"));await page.locator("#undo").click();
     assert.ok(!(await page.locator(".page-source").nth(1).innerText()).includes("editada"));
+    // Mixed imports: reject damaged/empty PDFs without disturbing earlier
+    // documents, and keep a valid source through undo/redo.
+    const bad={name:"dañado.pdf",mimeType:"application/pdf",buffer:Buffer.from("not a PDF")};
+    const empty=await PDFDocument.create();
+    const emptyFile={name:"vacío.pdf",mimeType:"application/pdf",buffer:Buffer.from(await empty.save({addDefaultPage:false}))};
+    await page.locator("#files").setInputFiles([bad,otherFile,emptyFile]);
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===4);
+    assert.match(await page.locator("#status").innerText(),/dañado\.pdf/);assert.match(await page.locator("#status").innerText(),/vacío\.pdf/);
+    await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),3);assert.match(await page.locator("#counts").innerText(),/2 documento/);
+    await page.locator("#redo").click();assert.equal(await page.locator(".page-card").count(),4);
+    await page.locator("#undo").click();await page.locator("#all").click();await page.locator("#right").click();
+    assert.match(await page.locator("#counts").innerText(),/1 documento/);assert.ok(await page.locator("#redo").isDisabled());
+    await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),3);
+    await openFocused("ocr");
+    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();
+    assert.ok(await page.locator("#ocrRun").isDisabled());assert.match(await page.locator("#ocrAvailability").innerText(),/uno y tres/);
+    await page.locator('input[name="ocrLang"][value="spa"]').check();
     // Reset settings intentionally modified by this focused test before the
     // independent end-to-end suite. Closing documents does not reset tool UI.
     await openFocused("crop");await page.locator("#editScope").selectOption("all");await page.locator("#cropLeft").fill("0");
     await openFocused("compress");await page.locator("#convertScope").selectOption("all");
     await openFocused("organize");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    // The second page is deliberately too small for the watermark. An
+    // apparently successful first page must never commit a broken operation.
+    const awkward=await PDFDocument.create();awkward.addPage([240,300]);awkward.addPage([8,8]);
+    await openFocused("watermark");await page.locator("#files").setInputFiles({name:"mixed-sizes.pdf",mimeType:"application/pdf",buffer:Buffer.from(await awkward.save())});
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===2);
+    await page.locator("#editScope").selectOption("all");await page.locator("#watermarkText").fill("BORRADOR DE PRUEBA");
+    await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    assert.match(await page.locator("#status").innerText(),/marca de agua no cabe/);
+    assert.ok((await page.locator(".page-source").allTextContents()).every(x=>!x.includes("editada")));
+    await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),2);
+    await page.locator("#watermarkText").fill("");await openFocused("organize");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    console.log(name+": regression checks for stale selections, preview invalidation, disabled/irrelevant inputs and atomic edits");
     await page.locator("#layoutToggle").click();
     assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"complete");
     assert.ok(await page.locator("#splitPanel > summary").isVisible());assert.ok(await page.locator("#bookletPanel > summary").isVisible());
@@ -307,6 +383,12 @@ async function run(browserType,name){
     await page.locator('[data-mark="image"]').click();await page.locator("#markImage").setInputFiles(pngFile);
     await page.waitForFunction(()=>document.querySelector("#markImageName").textContent.includes("dibujo.png")&&!document.querySelector("#markImage").disabled);
     await dragMark([.6,.1],[.9,.35]);await markCount(4);
+    await page.locator("#markImage").setInputFiles({name:"incorrecta.png",mimeType:"image/png",buffer:Buffer.from("not an image")});
+    await page.waitForFunction(()=>!document.querySelector("#markImage").disabled&&document.querySelector("#markImageName").textContent==="Sin imagen seleccionada.");
+    await dragMark([.1,.7],[.3,.8]);assert.match(await page.locator("#annotationMessage").innerText(),/Selecciona una imagen/);
+    assert.equal(await page.locator("#annotationList .annotation-list-row").count(),4);
+    // The old image must remain available to undo/redo and in exported PDF.
+    await page.locator("#annotationUndo").click();await markCount(3);await page.locator("#annotationRedo").click();await markCount(4);
     await page.locator('[data-mark="ink"]').click();await dragMark([.12,.62],[.44,.70]);await markCount(5);
     await page.locator("#annotationUndo").click();await markCount(4);await page.locator("#annotationRedo").click();await markCount(5);
     await page.keyboard.press("Escape");assert.ok(!(await page.locator("#annotationPanel").evaluate(e=>e.classList.contains("annotation-expanded"))));
@@ -368,6 +450,21 @@ async function run(browserType,name){
     await page.locator("#exportAll").click();await ready(1);
     const baseline=await outputBytes();
     await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await page.locator("#ocrPsm").selectOption("6");
+    // Cancel once the local recognition engine starts loading, not just
+    // before entering the operation. Then run the same scan successfully.
+    const cancelled=await page.evaluate(()=>new Promise((resolve,reject)=>{
+      const result=document.querySelector("#ocrResult"),button=document.querySelector("#ocrCancel");
+      const observer=new MutationObserver(()=>{
+        if(/Cargando modelos locales|Reconociendo texto|Preparando OCR/.test(result.textContent)&&!button.disabled){observer.disconnect();clearTimeout(timer);button.click();resolve(true);}
+      });
+      const timer=setTimeout(()=>{observer.disconnect();reject(Error("OCR did not reach a cancellable phase"));},60000);
+      observer.observe(result,{childList:true,subtree:true,characterData:true});
+      document.querySelector("#ocrRun").click();
+    }));
+    assert.equal(cancelled,true);await page.waitForFunction(()=>!document.querySelector("#ocrRun").disabled,{},{timeout:60000});
+    assert.match(await page.locator("#ocrResult").innerText(),/OCR cancelado/);
+    assert.equal(await page.locator("#downloads a[download]").count(),0);
+    assert.equal(await page.locator(".page-card").count(),2);
     await page.locator("#ocrRun").click();
     await page.waitForFunction(()=>!document.querySelector("#ocrRun").disabled,{},{timeout:240000});
     const ocrReport=await page.locator("#ocrResult").innerText();assert.match(ocrReport,/1 páginas reconocidas · 1 con texto existente/);
@@ -397,13 +494,25 @@ async function run(browserType,name){
       await page.locator("#homeButton").click();await page.locator('[data-tool="protect"]').click();
       await page.locator("#protectPassword").fill("Test-password-42");await page.locator("#protectConfirm").fill("does-not-match");
       await page.locator("#protectRun").click();assert.match(await page.locator("#protectResult").innerText(),/no coinciden/);
-      await page.locator("#protectConfirm").fill("Test-password-42");await page.locator("#protectRun").click();
+      await page.locator("#protectConfirm").fill("Test-password-42");
+      // Cancel synchronously after entering the operation (before the
+      // composed PDF can finish). No plaintext or stale ciphertext may leak.
+      await page.evaluate(()=>{document.querySelector("#protectRun").click();document.querySelector("#protectCancel").click();});
+      await page.waitForFunction(()=>!document.querySelector("#protectPassword").disabled,{},{timeout:60000});
+      assert.match(await page.locator("#protectResult").innerText(),/Cifrado cancelado/);
+      assert.equal(await page.locator("#downloads a[download]").count(),0);
+      assert.equal(await page.locator("#protectPassword").inputValue(),"");assert.equal(await page.locator(".page-card").count(),2);
+      await page.locator("#protectPassword").fill("Test-password-42");await page.locator("#protectConfirm").fill("Test-password-42");await page.locator("#protectRun").click();
       await page.waitForFunction(()=>!document.querySelector("#protectPassword").disabled,{},{timeout:130000});
       assert.match(await page.locator("#protectResult").innerText(),/AES-256 verificado/);
       assert.equal(await page.locator("#downloads a[download]").count(),1);
       assert.equal(await page.locator("#downloads a[download]").innerText(),"Libellus_protegido.pdf");
       assert.equal(await page.locator("#protectPassword").inputValue(),"");assert.equal(await page.locator("#protectConfirm").inputValue(),"");
       const secured=await outputBytes();await assert.rejects(()=>PDFDocument.load(secured),/encrypted/i);
+      await page.locator("#files").setInputFiles({name:"protegido.pdf",mimeType:"application/pdf",buffer:Buffer.from(secured)});
+      await page.waitForFunction(()=>!document.querySelector("#files").disabled);
+      assert.match(await page.locator("#status").innerText(),/PDF cifrado: abre una copia autorizada/);assert.doesNotMatch(await page.locator("#status").innerText(),/estructura dañada/);assert.equal(await page.locator(".page-card").count(),2);assert.match(await page.locator("#counts").innerText(),/1 documento/);
+      assert.equal(await page.locator("#downloads a[download]").count(),1);
       await mkdir(".qa-studio",{recursive:true});const path=".qa-studio/secured-"+name+".pdf",plain=".qa-studio/unlocked-"+name+".pdf";
       await writeFile(path,secured);
       const cmd=(...args)=>execFileSync("qpdf",args,{encoding:"utf8"});
@@ -421,6 +530,46 @@ async function run(browserType,name){
       console.log(name+": no password tool without verified QPDF build");
     }
     await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
+    // Real two-tab service-worker upgrade. The fixture server switches to
+    // a different immutable asset prefix and removes the old one from the
+    // network. The existing tab must still use its cached, matching assets.
+    await context.setOffline(false);
+    const oldPage=await context.newPage(),oldErrors=[];oldPage.on("pageerror",e=>oldErrors.push(e.message));
+    await oldPage.goto(url);
+    await oldPage.locator('[data-tool="organize"]').click();await oldPage.locator("#files").setInputFiles(file);
+    await oldPage.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll(".page-card").length===3);
+    await page.waitForFunction(()=>!document.querySelector("#update").disabled);
+    const pageCountBefore=await page.locator(".page-card").count();assert.equal(pageCountBefore,2);
+    const cacheBefore=await page.evaluate(()=>caches.keys());
+    studioRevision=2;
+    const dismissed=page.waitForEvent("dialog").then(async d=>{assert.match(d.message(),/Actualizar cerrará/);await d.dismiss();});
+    await page.locator("#update").click();await dismissed;
+    await page.waitForFunction(async()=>!document.querySelector("#update").disabled&&!!(await navigator.serviceWorker.getRegistration("./"))?.waiting,{},{timeout:130000});
+    assert.equal(await page.locator(".page-card").count(),pageCountBefore);
+    const accepted=page.waitForEvent("dialog").then(async d=>{assert.match(d.message(),/Actualizar cerrará/);await d.accept();});
+    await page.locator("#update").click();await accepted;
+    await page.locator("#qaUpgradeMarker").waitFor({timeout:90000});
+    assert.equal(await page.locator(".page-card").count(),0);
+    await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
+    await oldPage.waitForFunction(()=>document.querySelector("#update").textContent==="Recargar",{},{timeout:60000});
+    assert.equal(await oldPage.locator(".page-card").count(),3);
+    await oldPage.locator("#exportAll").click();await oldPage.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    const preserved=await PDFDocument.load(Uint8Array.from(await oldPage.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
+    assert.equal(preserved.getPageCount(),3);assert.deepEqual(oldErrors,[]);
+    // The sibling PWA's cache must survive both installation and activation.
+    const cacheAfter=await page.evaluate(()=>caches.keys());
+    const stableCaches=cacheBefore.filter(k=>k.includes("archaiosmagister-libellus-")&&!k.includes("archaiosmagister-libellus-studio-"));
+    assert.ok(stableCaches.length>0&&stableCaches.every(k=>cacheAfter.includes(k)));
+    assert.ok(cacheAfter.some(k=>k.includes("archaiosmagister-libellus-studio-")&&k.endsWith(studioBuild.build)));
+    assert.ok(cacheAfter.some(k=>k.includes("archaiosmagister-libellus-studio-")&&k.endsWith(upgradeId)));
+    // Close the other tab without forcing a beforeunload reload.
+    await oldPage.close({runBeforeUnload:false});
+    await context.setOffline(true);
+    await page.reload({waitUntil:"load"});await page.locator("#qaUpgradeMarker").waitFor();
+    await page.locator('[data-tool="organize"]').click();await page.locator("#files").setInputFiles(file);
+    await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll(".page-card").length===3);
+    await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
+    console.log(name+": real Studio update, dismissal preserves pages, confirmed reload, old tab cache, sibling isolation and new offline export passed");
     await stable.reload({waitUntil:"load"});assert.equal(await stable.title(),"Libellus");assert.deepEqual(errors,[]);assert.ok(requests.every(r=>r.startsWith(origin)||r.startsWith("blob:")||r.startsWith("data:")));
     console.log(name+": organizer, independent copies, rendered PDF, extraction, split, booklet, OLED, isolation and offline passed");
   }finally{await browser.close();}

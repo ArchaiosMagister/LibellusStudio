@@ -7,7 +7,7 @@ export function geometry(page){
   const x=Math.max(c.x,m.x),y=Math.max(c.y,m.y);
   const width=Math.min(c.x+c.width,m.x+m.width)-x,height=Math.min(c.y+c.height,m.y+m.height)-y;
   const rotation=((page.getRotation().angle%360)+360)%360;
-  if(![0,90,180,270].includes(rotation)||width<=0||height<=0)throw Error("Caja o giro de página no válido.");
+  if(![x,y,width,height].every(Number.isFinite)||![0,90,180,270].includes(rotation)||width<=0||height<=0)throw Error("Caja o giro de página no válido.");
   return {box:{x,y,width,height},rotation,width:rotation%180?height:width,height:rotation%180?width:height};
 }
 export function describe(docs,options){
