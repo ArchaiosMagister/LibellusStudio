@@ -1,0 +1,77 @@
+name: Validación Libellus Studio
+on:
+  push:
+    branches: [feat/libellus-studio, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: libellus-studio-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    if: (github.repository == 'ArchaiosMagister/Libellus' && github.ref == 'refs/heads/feat/libellus-studio') || (github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils qpdf python3-pil fonts-texgyre tesseract-ocr-spa tesseract-ocr-cat tesseract-ocr-lat tesseract-ocr-grc tesseract-ocr-ell tesseract-ocr-eng
+      - run: npm test && npm run test:studio
+      - name: Restaurar compilación QPDF exacta
+        id: qpdf-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .qpdf-wasm/
+          key: studio-qpdf-12.4.3-emsdk-4.0.10-${{ hashFiles('scripts/build-studio-qpdf.sh') }}
+      - name: Compilar QPDF 12.4.3 de fuentes verificadas
+        if: steps.qpdf-cache.outputs.cache-hit != 'true'
+        run: docker run --rm -v "$PWD:/work" -w /work emscripten/emsdk:4.0.10 bash scripts/build-studio-qpdf.sh
+      - name: Conservar compilación verificada de QPDF
+        if: steps.qpdf-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .qpdf-wasm/
+          key: ${{ steps.qpdf-cache.outputs.cache-primary-key }}
+      - run: npm run build:studio
+        env:
+          LIBELLUS_QPDF_DIR: .qpdf-wasm
+      - run: node scripts/verify-studio-release.mjs
+      - run: |
+          for f in studio/*.mjs scripts/*studio*.mjs; do node --check "$f" || exit 1; done
+          node --check dist-studio/sw.js
+      - run: node scripts/studio-render-fixtures.mjs && python3 scripts/verify-studio-renders.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-render-fixtures
+          path: .qa-studio/
+          include-hidden-files: true
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:studio:browser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libellus-studio-preview
+          path: dist-studio/
+          include-hidden-files: true
+
+      - name: Empaquetar exclusivamente Studio para Pages
+        if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-studio/
+  deploy:
+    if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

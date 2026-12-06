@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as PDFLib from "pdf-lib";
+import {Workspace} from "../studio/model.mjs";
+import {compose} from "../studio/compose.mjs";
+import {applyMetadata,inspectMetadata,normalizeMetadata} from "../studio/document.mjs";
+test("document metadata edit and strip without losing pages",async()=>{
+ const doc=await PDFLib.PDFDocument.create();doc.addPage();doc.setTitle("Old");doc.setAuthor("Old author");
+ applyMetadata(PDFLib,doc,"edit",{Title:"Cuaderno de griego",Author:"Profesor",Keywords:"latín, griego"});
+ let out=await PDFLib.PDFDocument.load(await doc.save(),{updateMetadata:false});
+ assert.equal(out.getTitle(),"Cuaderno de griego");assert.equal(out.getAuthor(),"Profesor");
+ assert.match(inspectMetadata(out).Keywords,/griego/);assert.throws(()=>normalizeMetadata({Title:"a\nb"}));
+ applyMetadata(PDFLib,out,"strip");out=await PDFLib.PDFDocument.load(await out.save(),{updateMetadata:false});
+ assert.equal(out.context.trailerInfo.Info,undefined);assert.equal(out.getPageCount(),1);assert.equal(out.catalog.get(PDFLib.PDFName.of("Metadata")),undefined);
+});
+test("bookmarks follow page IDs, duplicate does not inherit and split destinations are valid",async()=>{
+ const doc=await PDFLib.PDFDocument.create();for(let i=0;i<3;i++)doc.addPage([200,300]);
+ const w=new Workspace();w.insert([{source:"s",count:3}]);const id=w.pages[1].id;
+ w.setBookmark(id,"Unidad 2 · ἄνθρωπος");w.select([id]);w.duplicate();assert.equal(w.pages[2].bookmark,undefined);
+ w.reverse();assert.equal(w.pages[2].id,id);w.setBookmark(w.pages[0].id,"Unidad 3");
+ const out=await compose(PDFLib,new Map([["s",{doc}]]),w.pages),name=PDFLib.PDFName.of;
+ const pdf=await PDFLib.PDFDocument.load(await out.save(),{updateMetadata:false});
+ const root=pdf.catalog.lookup(name("Outlines"),PDFLib.PDFDict),first=root.lookup(name("First"),PDFLib.PDFDict),last=root.lookup(name("Last"),PDFLib.PDFDict);
+ assert.equal(root.lookup(name("Count"),PDFLib.PDFNumber).asNumber(),2);
+ assert.equal(first.lookup(name("Title"),PDFLib.PDFHexString).decodeText(),"Unidad 3");
+ assert.equal(last.lookup(name("Title"),PDFLib.PDFHexString).decodeText(),"Unidad 2 · ἄνθρωπος");
+ assert.equal(first.lookup(name("Dest"),PDFLib.PDFArray).get(0),pdf.getPage(0).ref);
+ assert.equal(last.lookup(name("Dest"),PDFLib.PDFArray).get(0),pdf.getPage(2).ref);
+ w.undo();assert.equal(w.pages[0].bookmark,undefined);
+ const single=await compose(PDFLib,new Map([["s",{doc}]]),[w.pages[2]]);
+ assert.equal(single.catalog.lookup(name("Outlines"),PDFLib.PDFDict).lookup(name("First"),PDFLib.PDFDict).lookup(name("Dest"),PDFLib.PDFArray).get(0),single.getPage(0).ref);
+});

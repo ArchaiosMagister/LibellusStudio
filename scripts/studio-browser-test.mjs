@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import {createServer} from "node:http";
+import {readFile,writeFile,mkdir} from "node:fs/promises";
+import {execFileSync} from "node:child_process";
+import {resolve,extname,sep} from "node:path";
+import {chromium,webkit} from "playwright";
+import {PDFDocument,rgb} from "pdf-lib";
+const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
+const server=createServer(async(req,res)=>{try{const u=new URL(req.url,"http://localhost"),prefix=Object.keys(roots).find(k=>u.pathname.startsWith(k));if(!prefix){res.writeHead(404).end();return;}const root=roots[prefix],path=resolve(root,decodeURIComponent(u.pathname.slice(prefix.length))||"index.html");if(!path.startsWith(root+sep)){res.writeHead(403).end();return;}const bytes=await readFile(path);res.writeHead(200,{"Content-Type":types[extname(path)]||"application/octet-stream","Cache-Control":"no-cache"});res.end(bytes);}catch{res.writeHead(404).end();}});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));const origin="http://127.0.0.1:"+server.address().port,url=origin+"/LibellusStudio/";
+const sample=await PDFDocument.create();for(const [i,color] of [rgb(1,0,0),rgb(0,1,0),rgb(0,0,1)].entries()){const p=sample.addPage([200+i*10,300]);p.drawRectangle({x:0,y:0,width:p.getWidth(),height:p.getHeight(),color});}
+const file={name:"sample.pdf",mimeType:"application/pdf",buffer:Buffer.from(await sample.save())};
+const other=await PDFDocument.create();other.addPage([240,310]).drawText("Other");const otherFile={name:"other.pdf",mimeType:"application/pdf",buffer:Buffer.from(await other.save())};
+const textDoc=await PDFDocument.create();
+for(let i=0;i<2;i++){const p=textDoc.addPage([240,320]);p.drawText("Texto del cuaderno para revisar",{x:30,y:170,size:10});}
+const textFile={name:"cuaderno.pdf",mimeType:"application/pdf",buffer:Buffer.from(await textDoc.save())};
+async function run(browserType,name){
+  const browser=await browserType.launch({headless:true}),context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:"dark",acceptDownloads:true}),page=await context.newPage(),errors=[],requests=[];
+  page.on("pageerror",e=>errors.push(e.message));page.on("request",r=>requests.push(r.url()));
+  try{
+    const stable=await context.newPage();await stable.goto(origin+"/Libellus/");await stable.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:90000});assert.equal(await stable.title(),"Libellus");
+    await page.goto(url);assert.equal(await page.title(),"Libellus Studio");
+    await page.setViewportSize({width:320,height:780});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"home overflow at 320px");
+    assert.ok(await page.evaluate(()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)>=44),"safe-area clearance");
+    await page.setViewportSize({width:820,height:1180});
+    await page.locator("#search").fill("extraer texto");assert.equal(await page.locator("[data-tool]:visible").count(),1);await page.locator("#search").clear();
+    await page.locator('[data-tool="organize"]').click();await page.locator("#files").setInputFiles(file);
+    await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
+    assert.match(await page.locator("#counts").innerText(),/3 páginas/);
+    const labels=()=>page.locator(".page-source").allTextContents();
+    assert.deepEqual(await labels(),["sample.pdf · p. 1","sample.pdf · p. 2","sample.pdf · p. 3"]);
+    await page.locator("#none").click();await page.locator(".page-card input").nth(1).check();await page.locator("#duplicate").click();
+    assert.deepEqual(await labels(),["sample.pdf · p. 1","sample.pdf · p. 2","sample.pdf · p. 2","sample.pdf · p. 3"]);
+    await page.locator("#right").click();await page.locator("#up").click();await page.locator("#undo").click();await page.locator("#redo").click();
+    await page.locator("#insertAfter").check();await page.locator("#files").setInputFiles(otherFile);
+    await page.waitForFunction(()=>document.querySelectorAll(".page-card").length===5&&!document.querySelector("#exportAll").disabled);
+    assert.deepEqual(await labels(),["sample.pdf · p. 1","sample.pdf · p. 2","other.pdf · p. 1","sample.pdf · p. 2","sample.pdf · p. 3"]);
+    await page.locator("#none").click();await page.locator("#pages").evaluate(e=>e.scrollIntoView({block:"start"}));
+    const h=page.locator(".handle").last(),target=page.locator(".page-card").first();
+    const from=await h.boundingBox(),to=await target.boundingBox();await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();await page.mouse.move(to.x+to.width*.2,to.y+to.height*.45,{steps:10});await page.mouse.up();
+    assert.deepEqual(await labels(),["sample.pdf · p. 3","sample.pdf · p. 1","sample.pdf · p. 2","other.pdf · p. 1","sample.pdf · p. 2"]);
+    const loadOutput=async()=>PDFDocument.load(Uint8Array.from(await page.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
+    const ready=async count=>page.waitForFunction(n=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===n,count);
+    await page.locator("#exportAll").click();await ready(1);
+    const out=await loadOutput();assert.deepEqual(out.getPages().map(p=>p.getWidth()),[220,200,210,240,210]);assert.deepEqual(out.getPages().map(p=>p.getRotation().angle),[0,0,90,0,0]);
+    const pixels=await page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{const colors=[];for(let i=0;i<3;i++){const c=await r.renderCanvas(doc,i,200);colors.push(Array.from(c.getContext("2d").getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data));r.disposeCanvas(c);}return colors;}finally{await doc.destroy();}});
+    assert.ok(pixels[0][2]>240&&pixels[0][0]<15);assert.ok(pixels[1][0]>240&&pixels[1][1]<15);assert.ok(pixels[2][1]>240&&pixels[2][0]<15);
+    await page.locator("#all").click();await page.locator("#delete").click();assert.equal(await page.locator(".page-card").count(),0);await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),5);
+    await page.locator("#none").click();await page.locator(".page-card input").first().check();await page.locator("#exportSelected").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),1);
+    await page.locator("#splitPanel summary").click();await page.locator("#splitSize").fill("2");await page.locator("#splitExport").click();await ready(3);
+    const lengths=await Promise.all((await page.locator("#downloads a[download]").all()).map(async a=>(await PDFDocument.load(Uint8Array.from(await a.evaluate(async el=>Array.from(new Uint8Array(await(await fetch(el.href)).arrayBuffer())))))).getPageCount()));assert.deepEqual(lengths,[2,2,1]);
+    await page.locator("#splitMode").selectOption("intervals");await page.locator("#splitIntervals").fill("1-2;2-4");assert.ok(await page.locator("#splitExport").isDisabled());
+    await page.locator("#splitIntervals").fill("1,3; 5,2");assert.match(await page.locator("#splitInfo").innerText(),/1 página no incluida/);
+    page.once("dialog",d=>d.dismiss());await page.locator("#splitExport").click();assert.equal(await page.locator("#downloads a[download]").count(),0);
+    page.once("dialog",d=>d.accept());await page.locator("#splitExport").click();await ready(2);
+    assert.deepEqual((await loadOutput()).getPages().map(p=>p.getWidth()),[220,210]);
+    await page.locator("#splitMode").selectOption("parity");await page.locator("#splitExport").click();await ready(2);
+    assert.deepEqual(await page.locator("#downloads a[download]").allTextContents(),["Libellus_impares.pdf","Libellus_pares.pdf"]);
+    assert.equal((await loadOutput()).getPageCount(),3);
+    await page.locator("#selectOdd").click();assert.equal(await page.locator(".page-card input:checked").count(),3);
+    await page.locator("#reverseSelected").click();assert.deepEqual(await labels(),["sample.pdf · p. 2","sample.pdf · p. 1","sample.pdf · p. 2","other.pdf · p. 1","sample.pdf · p. 3"]);
+    await page.locator("#undo").click();
+    await page.locator("#selectEven").click();assert.equal(await page.locator(".page-card input:checked").count(),2);
+    await page.locator("#keepSelected").click();assert.deepEqual(await labels(),["sample.pdf · p. 1","other.pdf · p. 1"]);
+    await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),5);
+    await page.locator("#selectSource").selectOption({label:"other.pdf"});assert.equal(await page.locator(".page-card input:checked").count(),1);
+    assert.equal(await page.locator(".page-card.selected .page-source").innerText(),"other.pdf · p. 1");assert.equal(await page.locator("#selectSource").inputValue(),"");
+    await page.locator("#bookletPanel > summary").click();await page.locator("#bookletExport").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),4);
+    page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.locator("#homeButton").click();await page.locator('[data-tool="interleave"]').click();
+    await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".page-card").length===3&&!document.querySelector("#files").disabled);
+    await page.locator("#files").setInputFiles(otherFile);await page.waitForFunction(()=>document.querySelectorAll(".page-card").length===4&&!document.querySelector("#files").disabled);
+    assert.equal(await page.locator("#frontCount").getAttribute("placeholder"),"Automático: 3");assert.ok(await page.locator("#applyInterleave").isDisabled());
+    await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),3);
+    await page.locator("#files").setInputFiles({name:"backs.pdf",mimeType:"application/pdf",buffer:file.buffer});
+    await page.waitForFunction(()=>document.querySelectorAll(".page-card").length===6&&!document.querySelector("#files").disabled);
+    await page.locator("#frontCount").fill("2");assert.ok(await page.locator("#applyInterleave").isDisabled());
+    await page.locator("#frontCount").fill("3");await page.locator("#rotateBacks").check();
+    await page.locator("#applyInterleave").click();assert.deepEqual(await labels(),["sample.pdf · p. 1","backs.pdf · p. 3","sample.pdf · p. 2","backs.pdf · p. 2","sample.pdf · p. 3","backs.pdf · p. 1"]);
+    await page.locator("#exportAll").click();await ready(1);
+    const interleaved=await loadOutput();assert.deepEqual(interleaved.getPages().map(p=>p.getWidth()),[200,220,210,210,220,200]);assert.deepEqual(interleaved.getPages().map(p=>p.getRotation().angle),[0,180,0,180,0,180]);
+    await page.locator("#undo").click();assert.deepEqual(await labels(),["sample.pdf · p. 1","sample.pdf · p. 2","sample.pdf · p. 3","backs.pdf · p. 1","backs.pdf · p. 2","backs.pdf · p. 3"]);
+    await page.locator("#redo").click();assert.equal((await labels())[1],"backs.pdf · p. 3");
+    page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.locator("#homeButton").click();await page.locator('[data-tool="crop"]').click();
+    await page.locator("#files").setInputFiles(textFile);await page.waitForFunction(()=>document.querySelectorAll(".page-card").length===2&&!document.querySelector("#files").disabled);
+    await page.locator("#cropLeft").fill("5");await page.locator("#cropRight").fill("5");await page.locator("#editPreview").click();
+    await page.waitForFunction(()=>document.querySelectorAll("#editVisual canvas").length===2&&!document.querySelector("#applyEdit").disabled);
+    assert.ok(await page.locator("#cropRect").isVisible());
+    await page.locator("#applyEdit").click();await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===2&&!document.querySelector("#exportAll").disabled);
+    await page.locator("#exportAll").click();await ready(1);const cropped=await loadOutput();assert.ok(Math.abs(cropped.getPage(0).getWidth()-(240-10*72/25.4))<.01);
+    await page.locator("#editKind").selectOption("resize");await page.locator("#resizePaper").selectOption("a5");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    await page.locator("#editKind").selectOption("watermark");await page.locator("#watermarkText").fill("BORRADOR");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    await page.locator("#numberPanel summary").click();await page.waitForFunction(()=>document.querySelector("#numberAudit").textContent.includes("Sin numeración detectable"),{},{timeout:60000});
+    await page.locator("#offerNumbers").click();await page.locator("#footerFont").selectOption("pagella");await page.locator("#numberPreview").click();await page.waitForFunction(()=>document.querySelectorAll("#numberVisual canvas").length===1&&!document.querySelector("#numberPreview").disabled);
+    await page.locator("#exportAll").click();await ready(1);const finalPDF=await loadOutput();assert.ok(Math.abs(finalPDF.getPage(0).getWidth()-148*72/25.4)<.01);
+    const finalText=await page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{const p=await doc.getPage(1);return (await p.getTextContent()).items.map(x=>x.str||"").join(" ");}finally{await doc.destroy();}});
+    assert.match(finalText,/BORRADOR/);assert.match(finalText,/1\s*\|\s*2/);
+    await page.locator("#numberPages").uncheck();await page.locator("#bookletPanel > summary").click();await page.locator("#printPreview").click();
+    await page.waitForFunction(()=>document.querySelectorAll("#printVisual canvas").length===1&&!document.querySelector("#printView").disabled);
+    await page.locator("#printView").selectOption("read");await page.waitForFunction(()=>document.querySelector(".fold-spread")&&!document.querySelector("#printNext").disabled);
+    await page.locator("#printNext").click();await page.waitForFunction(()=>document.querySelectorAll(".fold-spread canvas").length===2&&!document.querySelector("#printView").disabled);
+    await page.locator("#printZoomIn").click();await page.waitForFunction(()=>document.querySelector("#printZoomReset").textContent==="125 %"&&!document.querySelector("#printView").disabled);
+    await page.locator("#printExpand").click();assert.ok(await page.locator("#printPreviewPanel").evaluate(e=>e.classList.contains("expanded")));await page.keyboard.press("Escape");
+    await page.locator("#printView").selectOption("scheme");await page.waitForFunction(()=>document.querySelector(".print-scheme")&&!document.querySelector("#printView").disabled);
+    await page.locator(".printer-profiles summary").click();await page.locator("#profileName").fill("Aula");await page.locator("#profileSave").click();assert.equal(await page.locator("#printProfile").inputValue(),"Aula");
+    await page.locator("#paper").selectOption("a3");await page.locator("#profileApply").click();assert.equal(await page.locator("#paper").inputValue(),"a4");
+    await page.locator("#printProof").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),2);
+    await page.locator("#calibrate").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),4);
+
+    // Exercise every conversion via the real browser and local export URLs.
+    page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.locator("#homeButton").click();await page.locator('[data-tool="imagepdf"]').click();
+    const images=await page.evaluate(async()=>{
+      const c=document.createElement("canvas");c.width=640;c.height=480;const ctx=c.getContext("2d"),im=ctx.createImageData(640,480);
+      let seed=127;
+      for(let i=0;i<im.data.length;i+=4){seed=(Math.imul(seed,1664525)+1013904223)>>>0;im.data[i]=seed>>>24;im.data[i+1]=(seed>>>16)&255;im.data[i+2]=(seed>>>8)&255;im.data[i+3]=255;}
+      ctx.putImageData(im,0,0);
+      const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",1)),jpg=Array.from(new Uint8Array(await blob.arrayBuffer()));
+      c.width=120;c.height=200;const p=c.getContext("2d");p.clearRect(0,0,120,200);p.fillStyle="rgb(255,0,0)";p.fillRect(0,0,60,200);
+      const png=await new Promise(r=>c.toBlob(r,"image/png"));return {jpg,png:Array.from(new Uint8Array(await png.arrayBuffer()))};
+    });
+    const jpgFile={name:"foto.jpg",mimeType:"image/jpeg",buffer:Buffer.from(images.jpg)},pngFile={name:"dibujo.png",mimeType:"image/png",buffer:Buffer.from(images.png)};
+    await page.locator("#imagePaper").selectOption("original");await page.locator("#imageDpi").selectOption("150");await page.locator("#files").setInputFiles([jpgFile,pngFile]);
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".thumbnail[data-rendered=true]").length===2,{},{timeout:60000});
+    assert.deepEqual(await labels(),["foto.jpg · p. 1","dibujo.png · p. 1"]);
+    await page.locator("#exportAll").click();await ready(1);const imgPDF=await loadOutput();
+    assert.equal(imgPDF.getPageCount(),2);assert.ok(Math.abs(imgPDF.getPage(0).getWidth()-640*72/150)<.01);assert.ok(Math.abs(imgPDF.getPage(1).getHeight()-200*72/150)<.01);
+    const outputBytes=async()=>Uint8Array.from(await page.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer()))));
+    const readStoredZip=bytes=>{
+      const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),items=[];let off=0;
+      while(off+30<=bytes.length&&v.getUint32(off,true)===0x04034b50){const size=v.getUint32(off+18,true),len=v.getUint16(off+26,true),extra=v.getUint16(off+28,true),start=off+30+len+extra;
+        items.push({name:new TextDecoder().decode(bytes.slice(off+30,off+30+len)),data:bytes.slice(start,start+size)});off=start+size;}
+      assert.equal(v.getUint32(off,true),0x02014b50);assert.equal(v.getUint32(bytes.length-22,true),0x06054b50);return items;
+    };
+    await page.locator("#homeButton").click();await page.locator('[data-tool="pdfimages"]').click();
+    await page.locator("#convertDpi").selectOption("150");await page.locator("#convertFormat").selectOption("png");await page.locator("#convertRun").click();await ready(1);
+    assert.equal(await page.locator("#downloads a[download]").first().innerText(),"Libellus_paginas.zip");
+    const pngs=readStoredZip(await outputBytes());assert.deepEqual(pngs.map(x=>x.name),["pagina_0001.png","pagina_0002.png"]);
+    const dims=pngs.map(x=>{const v=new DataView(x.data.buffer,x.data.byteOffset,x.data.byteLength);assert.equal(v.getUint32(0),0x89504e47);return [v.getUint32(16),v.getUint32(20)];});
+    assert.deepEqual(dims,[[640,480],[120,200]]);
+    const pngPixel=await page.evaluate(async data=>{const blob=new Blob([new Uint8Array(data)],{type:"image/png"}),url=URL.createObjectURL(blob);try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=url;});const c=document.createElement("canvas");c.width=img.naturalWidth;c.height=img.naturalHeight;const ctx=c.getContext("2d");ctx.drawImage(img,0,0);return [Array.from(ctx.getImageData(20,50,1,1).data),Array.from(ctx.getImageData(100,50,1,1).data)];}finally{URL.revokeObjectURL(url);}},Array.from(pngs[1].data));
+    assert.deepEqual(pngPixel,[[255,0,0,255],[255,255,255,255]]);
+    await page.locator("#convertFormat").selectOption("jpeg");await page.locator("#convertRun").click();await ready(1);const jpgs=readStoredZip(await outputBytes());assert.equal(jpgs.length,2);assert.deepEqual([...jpgs[0].data.slice(0,3)],[255,216,255]);
+    await page.locator("#convertKind").selectOption("embedded");await page.locator("#convertRun").click();await ready(1);const extracted=readStoredZip(await outputBytes());assert.equal(extracted.length,2);assert.ok(extracted.every(x=>/imagen_\d+\.png$/.test(x.name)));
+    await page.locator("#convertKind").selectOption("gray");page.once("dialog",d=>d.dismiss());await page.locator("#convertRun").click();assert.equal(await page.locator("#downloads a[download]").count(),0);
+    page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);const grayPDF=await loadOutput();assert.equal(grayPDF.getPageCount(),2);
+    assert.ok(Math.abs(grayPDF.getPage(0).getWidth()-640*72/150)<.01);
+    const grayPixel=await page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{const canvas=await r.renderCanvas(doc,1,200),p=Array.from(canvas.getContext("2d").getImageData(20,50,1,1).data);r.disposeCanvas(canvas);return p;}finally{await doc.destroy();}});
+    assert.ok(Math.max(...grayPixel.slice(0,3))-Math.min(...grayPixel.slice(0,3))<=2,JSON.stringify(grayPixel));assert.ok(grayPixel[0]>35&&grayPixel[0]<80);
+    // Compose an actual text+JPEG PDF, not a fully rasterized input.
+    const mixed=await PDFDocument.create();const image=await mixed.embedJpg(jpgFile.buffer);const mixedPage=mixed.addPage([320,400]);mixedPage.drawImage(image,{x:10,y:100,width:300,height:225});mixedPage.drawText("Texto seleccionable de prueba",{x:30,y:50,size:12});
+    const mixedFile={name:"mixto.pdf",mimeType:"application/pdf",buffer:Buffer.from(await mixed.save())};
+    page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.locator("#files").setInputFiles(mixedFile);await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===1);
+    await page.locator("#convertKind").selectOption("compress");await page.locator("#compressionMode").selectOption("vector");await page.locator("#compressionLevel").selectOption("small");
+    await page.locator("#exportAll").click();await ready(1);const before=(await outputBytes()).length;
+    await page.locator("#convertRun").click();await ready(1);const compressed=await outputBytes();assert.ok(compressed.length<=before);
+    const getOutputText=async()=>page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{return (await(await doc.getPage(1)).getTextContent()).items.map(x=>x.str||"").join(" ");}finally{await doc.destroy();}});
+    assert.match(await getOutputText(),/Texto seleccionable de prueba/);
+    const report=await page.locator("#conversionResult").innerText();assert.match(report,/JPEG recomprimidos/);
+    console.log(name+": compresión conservadora "+before+" -> "+compressed.length+" bytes · "+report);
+    await page.locator("#compressionMode").selectOption("raster");page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);
+    assert.ok((await outputBytes()).length<=before);
+    const rasterName=await page.locator("#downloads a[download]").first().innerText();
+    if(rasterName==="Libellus_comprimido.pdf")assert.equal((await getOutputText()).trim(),"");
+    else{assert.equal(rasterName,"Libellus_sin_rasterizar.pdf");assert.match(await getOutputText(),/Texto seleccionable de prueba/);}
+    await page.locator("#convertKind").selectOption("text");await page.locator("#convertRun").click();await ready(1);assert.match(new TextDecoder().decode(await outputBytes()),/Texto seleccionable de prueba/);
+    assert.match(await page.locator("#conversionResult").innerText(),/1 de 1 páginas/);
+
+    // Draw real annotations over the rendered PDF; inspect the exported text
+    // and pixels rather than relying solely on the workspace counters.
+    page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.locator("#homeButton").click();await page.locator('[data-tool="annotate"]').click();
+    await page.locator("#files").setInputFiles(textFile);
+    const annotationReady=async()=>page.waitForFunction(()=>document.querySelector("#annotationPreview canvas")&&!document.querySelector("#annotationViewport").hidden&&!document.querySelector("#annotationOpen").disabled,{},{timeout:60000});
+    await annotationReady();
+    const dragMark=async(a,b)=>{
+      const overlay=page.locator("#annotationOverlay");
+      await overlay.scrollIntoViewIfNeeded();
+      // The preview may be taller than the viewport. Restrict gestures to the
+      // visible part after entering full-screen or zooming.
+      const box=await overlay.boundingBox();assert.ok(box&&box.width>0&&box.height>0);
+      await page.mouse.move(box.x+box.width*a[0],box.y+box.height*a[1]);await page.mouse.down();
+      await page.mouse.move(box.x+box.width*b[0],box.y+box.height*b[1],{steps:6});await page.mouse.up();
+    };
+    const markCount=async n=>page.waitForFunction(n=>document.querySelectorAll("#annotationList .annotation-list-row").length===n&&!!document.querySelector("#annotationPreview canvas")&&!document.querySelector("#annotationOpen").disabled,n,{timeout:60000});
+    await page.locator("#annotationExpand").click();assert.ok(await page.locator("#annotationPanel").evaluate(e=>e.classList.contains("annotation-expanded")));
+    // Keep the whole paper visible during the browser's synthetic gestures.
+    await page.setViewportSize({width:820,height:1800});
+    await page.locator('[data-mark="rect"]').click();await page.locator("#markFill").check();
+    await page.locator("#markColor").fill("#ff0000");
+    await dragMark([.1,.1],[.3,.2]);await markCount(1);
+    await page.locator('[data-mark="highlight"]').click();await dragMark([.1,.28],[.4,.36]);await markCount(2);
+    await page.locator('[data-mark="text"]').click();await page.locator("#markText").fill("NOTA VISIBLE");
+    await dragMark([.1,.4],[.9,.55]);await markCount(3);
+    await page.locator('[data-mark="image"]').click();await page.locator("#markImage").setInputFiles(pngFile);
+    await page.waitForFunction(()=>document.querySelector("#markImageName").textContent.includes("dibujo.png")&&!document.querySelector("#markImage").disabled);
+    await dragMark([.6,.1],[.9,.35]);await markCount(4);
+    await page.locator('[data-mark="ink"]').click();await dragMark([.12,.62],[.44,.70]);await markCount(5);
+    await page.locator("#annotationUndo").click();await markCount(4);await page.locator("#annotationRedo").click();await markCount(5);
+    await page.keyboard.press("Escape");assert.ok(!(await page.locator("#annotationPanel").evaluate(e=>e.classList.contains("annotation-expanded"))));
+    await page.locator("#annotationListPanel > summary").click();await page.locator('#annotationList button[aria-label^="Quitar trazo"]').click();await markCount(4);
+    await page.locator("#annotationUndo").click();await markCount(5);
+    await page.locator("#annotationNext").click();await annotationReady();assert.equal(await page.locator("#annotationList .annotation-list-row").count(),0);
+    await page.locator("#annotationPrev").click();await markCount(5);
+    await page.locator("#exportAll").click();await ready(1);const markPDF=await loadOutput();assert.equal(markPDF.getPageCount(),2);
+    const markText=await getOutputText();assert.match(markText,/Texto del cuaderno para revisar/);assert.match(markText,/NOTA VISIBLE/);
+    const markPixels=await page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{const c=await r.renderCanvas(doc,0,600),ctx=c.getContext("2d");const pixel=(x,y)=>Array.from(ctx.getImageData(Math.round(c.width*x),Math.round(c.height*y),1,1).data);return [pixel(.2,.15),pixel(.25,.32),pixel(.68,.22),pixel(.82,.22)];}finally{await doc.destroy();}});
+    assert.ok(markPixels[0][0]>245&&markPixels[0][1]<10&&markPixels[0][2]<10,JSON.stringify(markPixels));
+    assert.ok(markPixels[1][0]>245&&markPixels[1][2]<220,JSON.stringify(markPixels));
+    assert.ok(markPixels[2][0]>240&&markPixels[2][1]<20,JSON.stringify(markPixels));
+    assert.ok(markPixels[3].slice(0,3).every(v=>v>240),JSON.stringify(markPixels));
+    await page.setViewportSize({width:820,height:1180});
+    await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:90000});
+    const info=await page.evaluate(async()=>({manifest:await(await fetch("./manifest.webmanifest")).json(),scopes:(await navigator.serviceWorker.getRegistrations()).map(r=>r.scope),keys:await caches.keys(),bg:getComputedStyle(document.body).backgroundColor}));assert.equal(info.manifest.id,"./libellus-studio");assert.ok(info.scopes.includes(url)&&info.scopes.includes(origin+"/Libellus/"));assert.ok(info.keys.some(k=>k.startsWith("archaiosmagister-libellus-studio-")));assert.ok(info.keys.some(k=>k.startsWith("archaiosmagister-libellus-"+origin+"/Libellus/")));assert.equal(info.bg,"rgb(0, 0, 0)");
+    await page.locator("#accent").selectOption("blue");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
+    await context.setOffline(true);await page.reload({waitUntil:"load"});assert.equal(await page.locator("#accent").inputValue(),"blue");await page.locator('[data-tool="organize"]').click();await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
+    await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
+    await page.locator("#bookletPanel > summary").click();await page.locator(".printer-profiles summary").click();assert.ok(await page.locator("#printProfile option").filter({hasText:"Aula"}).count());
+    await page.locator("#conversionPanel > summary").click();await page.locator("#convertKind").selectOption("text");await page.locator("#convertRun").click();await ready(1);assert.match(await page.locator("#conversionResult").innerText(),/0 de 3 páginas/);
+    await page.locator("#homeButton").click();await page.locator('[data-tool="annotate"]').click();await annotationReady();
+    await page.locator('[data-mark="line"]').click();await page.setViewportSize({width:820,height:1800});await dragMark([.1,.2],[.4,.2]);await markCount(1);
+    await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
+
+    // Exercise document-level output and a real OCR scan without a network.
+    await page.locator("#homeButton").click();await page.locator('[data-tool="bookmarks"]').click();
+    await page.locator("#bookmarkPage").fill("2");await page.locator("#bookmarkPage").press("Tab");
+    await page.locator("#bookmarkTitle").fill("Unidad II · ἄνθρωπος");await page.locator("#bookmarkSave").click();
+    assert.match(await page.locator("#bookmarkInfo").innerText(),/1 marcadores/);
+    await page.locator("#reverse").click();assert.match(await page.locator("#bookmarkList").innerText(),/2 · Unidad II/);
+    await page.locator("#homeButton").click();await page.locator('[data-tool="metadata"]').click();
+    await page.locator("#metaSource").selectOption({label:"sample.pdf"});await page.waitForFunction(()=>!document.querySelector("#metaCopy").disabled);
+    await page.locator("#metaMode").selectOption("edit");await page.locator("#metaTitle").fill("Cuaderno de griego");await page.locator("#metaAuthor").fill("Profesor");
+    await page.locator("#exportAll").click();await ready(1);
+    let metaPDF=await PDFDocument.load(await outputBytes(),{updateMetadata:false});assert.equal(metaPDF.getTitle(),"Cuaderno de griego");assert.equal(metaPDF.getAuthor(),"Profesor");
+    const outline=await page.locator("#downloads a[download]").first().evaluate(async a=>{
+      const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());
+      try{const items=await doc.getOutline();return await Promise.all(items.map(async item=>({title:item.title,index:await doc.getPageIndex(item.dest[0])})));}finally{await doc.destroy();}
+    });
+    assert.deepEqual(outline,[{title:"Unidad II · ἄνθρωπος",index:1}]);
+    await page.locator("#metaMode").selectOption("strip");await page.locator("#exportAll").click();await ready(1);
+    metaPDF=await PDFDocument.load(await outputBytes(),{updateMetadata:false});assert.equal(metaPDF.context.trailerInfo.Info,undefined);
+    page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    const scanData=await page.evaluate(async()=>{
+      const c=document.createElement("canvas");c.width=1600;c.height=550;
+      const ctx=c.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle="#111";ctx.font="80px serif";
+      ctx.fillText("ROMA EST URBS",100,170);ctx.fillText("PUELLA ROSAS PORTAT",100,310);
+      const blob=await new Promise(r=>c.toBlob(r,"image/png"));return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    const scanned=await PDFDocument.create(),pic=await scanned.embedPng(Uint8Array.from(scanData));
+    const sp=scanned.addPage([600,260]);sp.drawImage(pic,{x:10,y:15,width:580,height:199.375});
+    const native=scanned.addPage([300,200]);native.drawText("Texto nativo existente",{x:30,y:100,size:14});
+    const scanFile={name:"escaneo.pdf",mimeType:"application/pdf",buffer:Buffer.from(await scanned.save())};
+    await page.locator("#homeButton").click();await page.locator('[data-tool="ocr"]').click();await page.locator("#files").setInputFiles(scanFile);
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===2);
+    await page.locator("#exportAll").click();await ready(1);
+    const baseline=await outputBytes();
+    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await page.locator("#ocrPsm").selectOption("6");
+    await page.locator("#ocrRun").click();
+    await page.waitForFunction(()=>!document.querySelector("#ocrRun").disabled,{},{timeout:240000});
+    const ocrReport=await page.locator("#ocrResult").innerText();assert.match(ocrReport,/1 páginas reconocidas · 1 con texto existente/);
+    assert.equal(await page.locator("#downloads a[download]").count(),2);
+    const txt=await page.locator('#downloads a[download="Libellus_OCR.txt"]').evaluate(async a=>(await fetch(a.href)).text());
+    assert.match(txt,/ROMA\s+EST\s+URBS/i);assert.match(txt,/PUELLA\s+ROSAS\s+PORTAT/i);assert.match(txt,/Texto nativo existente/);
+    const ocrCheck=await page.locator('#downloads a[download="Libellus_OCR.pdf"]').evaluate(async(a,original)=>{
+      const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href);
+      const before=await r.openRendered(Uint8Array.from(original)),after=await r.openRendered(await(await fetch(a.href)).arrayBuffer());
+      try{
+        const p=await after.getPage(1),text=(await p.getTextContent()).items.map(x=>x.str||"").join(" ");
+        const p2=await after.getPage(2),native=(await p2.getTextContent()).items.map(x=>x.str||"").join(" ");
+        const x=await r.renderCanvas(before,0,800),y=await r.renderCanvas(after,0,800);
+        const first=x.getContext("2d").getImageData(0,0,x.width,x.height).data,second=y.getContext("2d").getImageData(0,0,y.width,y.height).data;
+        let different=0;for(let i=0;i<first.length;i+=4)if(Math.max(Math.abs(first[i]-second[i]),Math.abs(first[i+1]-second[i+1]),Math.abs(first[i+2]-second[i+2]))>5)different++;
+        r.disposeCanvas(x);r.disposeCanvas(y);
+        return {text,native,different,pixels:first.length/4,count:after.numPages};
+      }finally{await before.destroy();await after.destroy();}
+    },Array.from(baseline));
+    assert.equal(ocrCheck.count,2);assert.match(ocrCheck.text,/ROMA\s+EST\s+URBS/i);assert.match(ocrCheck.text,/PUELLA\s+ROSAS\s+PORTAT/i);
+    assert.equal(ocrCheck.native,"Texto nativo existente");assert.ok(ocrCheck.different/ocrCheck.pixels<.0001,JSON.stringify(ocrCheck));
+    console.log(name+": OCR latín offline, texto buscable, página original conservada, omisión de texto nativo y marcadores/metadatos comprobados");
+
+    const buildInfo=await page.evaluate(async()=>await(await fetch("./build-info.json")).json());
+    if(buildInfo.qpdf){
+      assert.equal(buildInfo.qpdf,"12.4.3");
+      await page.locator("#homeButton").click();await page.locator('[data-tool="protect"]').click();
+      await page.locator("#protectPassword").fill("Test-password-42");await page.locator("#protectConfirm").fill("does-not-match");
+      await page.locator("#protectRun").click();assert.match(await page.locator("#protectResult").innerText(),/no coinciden/);
+      await page.locator("#protectConfirm").fill("Test-password-42");await page.locator("#protectRun").click();
+      await page.waitForFunction(()=>!document.querySelector("#protectPassword").disabled,{},{timeout:130000});
+      assert.match(await page.locator("#protectResult").innerText(),/AES-256 verificado/);
+      assert.equal(await page.locator("#downloads a[download]").count(),1);
+      assert.equal(await page.locator("#downloads a[download]").innerText(),"Libellus_protegido.pdf");
+      assert.equal(await page.locator("#protectPassword").inputValue(),"");assert.equal(await page.locator("#protectConfirm").inputValue(),"");
+      const secured=await outputBytes();await assert.rejects(()=>PDFDocument.load(secured),/encrypted/i);
+      await mkdir(".qa-studio",{recursive:true});const path=".qa-studio/secured-"+name+".pdf",plain=".qa-studio/unlocked-"+name+".pdf";
+      await writeFile(path,secured);
+      const cmd=(...args)=>execFileSync("qpdf",args,{encoding:"utf8"});
+      const enc=cmd("--password=Test-password-42","--show-encryption",path);
+      assert.match(enc,/R = 6/);assert.match(enc,/AESv3/);
+      assert.throws(()=>cmd("--password=incorrect-password","--check",path));
+      assert.throws(()=>cmd("--check",path));
+      cmd("--password=Test-password-42","--decrypt",path,plain);
+      const unlocked=await PDFDocument.load(await readFile(plain),{updateMetadata:false});assert.equal(unlocked.getPageCount(),2);
+      assert.match(execFileSync("pdftotext",[plain,"-"],{encoding:"utf8"}),/Texto nativo existente/);
+      assert.ok(await page.evaluate(()=>!Object.values(localStorage).some(v=>v.includes("Test-password-42"))));
+      console.log(name+": AES-256 R6 offline, password required, independent native qpdf decryption and text preservation passed");
+    }else{
+      assert.ok(await page.locator('[data-tool="protect"]').isHidden());assert.ok(await page.locator("#securityPanel").isHidden());
+      console.log(name+": no password tool without verified QPDF build");
+    }
+    await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
+    await stable.reload({waitUntil:"load"});assert.equal(await stable.title(),"Libellus");assert.deepEqual(errors,[]);assert.ok(requests.every(r=>r.startsWith(origin)||r.startsWith("blob:")||r.startsWith("data:")));
+    console.log(name+": organizer, independent copies, rendered PDF, extraction, split, booklet, OLED, isolation and offline passed");
+  }finally{await browser.close();}
+}
+try{await run(chromium,"Chromium");await run(webkit,"WebKit");}finally{await new Promise(r=>server.close(r));}

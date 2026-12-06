@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-studio/
+.DS_Store
+
+.qpdf-build/
+.qpdf-wasm/
+.qa-studio/

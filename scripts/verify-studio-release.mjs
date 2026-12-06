@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import {readFile,readdir,lstat} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {resolve,sep} from "node:path";
+const root=resolve("dist-studio"),load=p=>readFile(root+"/"+p),info=JSON.parse(await load("build-info.json")),manifest=JSON.parse(await load("release-manifest.json")),pwa=JSON.parse(await load("manifest.webmanifest")),html=(await load("index.html")).toString(),sw=(await load("sw.js")).toString();
+assert.equal(info.name,"Libellus Studio");assert.equal(info.build,manifest.build);assert.equal(info.version,manifest.version);assert.equal(info.qpdf,manifest.qpdf);assert.match(info.build,/^[a-f0-9]{20}$/);
+assert.equal(pwa.id,"./libellus-studio");assert.equal(pwa.scope,"./");assert.equal(pwa.start_url,"./");assert.ok(pwa.icons.every(i=>i.src.startsWith("./assets/"+info.build+"/")));
+assert.ok(sw.includes('archaiosmagister-libellus-studio-'));assert.ok(sw.includes("STUDIO_OFFLINE_STATUS"));assert.ok(sw.includes("./release-manifest.json"));
+assert.ok(html.includes('Content-Security-Policy'));assert.ok(html.includes("default-src 'none'"));assert.ok(html.includes("wasm-unsafe-eval"));assert.ok(!html.includes("'unsafe-eval'"));
+const inline=html.match(/<script>([\s\S]*?)<\/script>/)[1];assert.ok(html.includes("'sha256-"+createHash("sha256").update(inline).digest("base64")+"'"));
+assert.ok(!/(?:src|href)=["']https?:\/\//i.test(html));
+const paths=new Set();let total=0;
+for(const item of manifest.files){
+  const p=resolve(root,item.path);assert.ok(p.startsWith(root+sep)&&!paths.has(item.path));paths.add(item.path);
+  assert.ok((await lstat(p)).isFile());const bytes=await readFile(p);assert.equal(bytes.length,item.bytes,item.path);assert.equal(createHash("sha256").update(bytes).digest("hex"),item.sha256,item.path);total+=bytes.length;
+}
+async function walk(dir,prefix=""){const result=[];for(const e of await readdir(dir,{withFileTypes:true})){assert.ok(!e.isSymbolicLink());const path=prefix+e.name;if(e.isDirectory())result.push(...await walk(dir+"/"+e.name,path+"/"));else result.push(path);}return result;}
+assert.deepEqual([...paths].sort(),(await walk(root)).filter(p=>p!=="release-manifest.json").sort());assert.equal(total,manifest.totalBytes);
+const asset="assets/"+info.build+"/";
+for(const lang of ["spa","cat","lat","grc","ell","eng"])assert.ok(paths.has(asset+"vendor/ocr/langs/"+lang+".traineddata"));
+if(info.qpdf){assert.equal(info.qpdf,"12.4.3");assert.ok(paths.has(asset+"vendor/qpdf/qpdf.wasm"));assert.ok(paths.has(asset+"vendor/qpdf/provenance.json"));assert.ok(html.includes('data-qpdf="12.4.3"'));}
+else assert.ok(html.includes('data-qpdf="unavailable"'));
+console.log("Studio release inventory verified: "+manifest.files.length+" files, "+(total/1024/1024).toFixed(2)+" MiB, build "+info.build);

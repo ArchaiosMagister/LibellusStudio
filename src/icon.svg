@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <title>Libellus — códice de pergamino</title>
+  <defs>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#df423b"/><stop offset="1" stop-color="#a91626"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff9e6"/><stop offset="1" stop-color="#ead5ad"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="39" fill="url(#red)"/>
+  <!-- The ancient codex, with a folded document corner and a stitched spine. -->
+  <path d="M96 62Q71 46 39 55V134Q71 129 96 146Q121 129 153 134V55Q121 46 96 62Z" fill="#6d1421" opacity=".8" transform="translate(0 4)"/>
+  <path d="M96 61Q72 44 43 52V127Q72 123 96 142Q120 123 149 127V52Q121 44 96 61Z" fill="#c6a575" stroke="#fff1d3" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M96 59Q71 43 46 49V122Q70 117 96 135Q122 117 146 122V65L129 48Q111 46 96 59Z" fill="url(#paper)" stroke="#fff8e6" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M129 48V65H146" fill="#d8bb88" stroke="#b89969" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M96 60V135" fill="none" stroke="#9e2931" stroke-width="3.3" stroke-linecap="round"/>
+  <path d="M55 65Q71 63 84 72M55 80Q71 78 84 87M55 95Q71 93 84 102M108 74Q120 67 135 70M108 89Q120 82 135 85M108 104Q120 97 135 100" fill="none" stroke="#a83c36" stroke-width="3.3" stroke-linecap="round" opacity=".9"/>
+  <path d="M91 66H101M91 128H101" stroke="#e0b982" stroke-width="2.2" stroke-linecap="round"/>
+</svg>
