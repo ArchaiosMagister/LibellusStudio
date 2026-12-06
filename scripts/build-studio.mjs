@@ -3,7 +3,7 @@ import "./build.mjs";
 import {cp,mkdir,readFile,writeFile,rm,readdir,rename,access} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {Resvg} from "@resvg/resvg-js";
-const root="dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version="0.7.0-rc.1";
+const root="dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version="0.7.1";
 await rm(root,{recursive:true,force:true});await cp("studio",root,{recursive:true});
 await cp("dist/assets/"+stable.build+"/vendor",root+"/vendor",{recursive:true});
 const qpdfDir=process.env.LIBELLUS_QPDF_DIR;

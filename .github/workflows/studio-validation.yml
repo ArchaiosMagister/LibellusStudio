@@ -2,6 +2,8 @@ name: Validación Libellus Studio
 on:
   push:
     branches: [feat/libellus-studio, main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   test:
-    if: (github.repository == 'ArchaiosMagister/Libellus' && github.ref == 'refs/heads/feat/libellus-studio') || (github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main')
+    if: (github.repository == 'ArchaiosMagister/Libellus' && github.ref == 'refs/heads/feat/libellus-studio') || (github.repository == 'ArchaiosMagister/LibellusStudio' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
