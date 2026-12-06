@@ -210,6 +210,7 @@ function refreshPrinting(){
   for(const id of ["back","printManual","printSeparate","printCreep","proofCount","printProof"])$(id).disabled=!active||!book;
   $("printReverse").disabled=!active||!book||!$("printManual").checked;
   $("gutter").disabled=!active||undo||mode==="split";$("marks").disabled=!active||undo||mode==="split";$("calibrate").disabled=busy;
+  $("printInputRow").hidden=!combined&&(undo||mode==="split");
   $("printCutRow").hidden=!combined&&!undo&&mode!=="split"&&$("printInput").value==="single";
   $("signatureRow").hidden=!combined&&!(book||undo);$("gutterRow").hidden=$("marksRow").hidden=!combined&&(undo||mode==="split");
   for(const id of ["backRow","printManualRow","printSeparateRow","printCreepRow","proofCountRow","printProof"])$(id).hidden=!combined&&!book;
@@ -695,7 +696,7 @@ function syncWorkspaceLayout(resetPanels=false){
   }
   $("toolSettings").hidden=!combined&&!t.panel;
   $("organizerActions").hidden=!organizing;$("goOrganizer").hidden=organizing;$("goOrganizer").disabled=busy;
-  $("normalExport").hidden=!combined&&t.direct===true;
+  $("normalExport").hidden=activeTool==="protect"||!combined&&t.direct===true;
   $("exportAll").hidden=!combined&&(t.direct||activeTool==="extract");
   $("exportSelected").hidden=!combined&&activeTool!=="organize"&&activeTool!=="extract";
   $("exportSelected").classList.toggle("primary",!combined&&activeTool==="extract");
@@ -709,8 +710,8 @@ function syncWorkspaceLayout(resetPanels=false){
     $("imageImportPanel").open=activeTool==="imagepdf";
   }
   $("pageSelectionPanel").hidden=$("editor").hidden;
-  $("pageSelectionSummary").textContent=(organizing?"2. Organizar páginas":"Ver y seleccionar páginas")+" · "+model.pages.length+" · "+model.selected.size+" seleccionadas";
-  $("workspaceHistory").hidden=!model.past.length&&!model.future.length;
+  $("pageSelectionSummary").textContent=(organizing?"2. Organizar páginas":"Ver y seleccionar páginas")+" · "+model.pages.length+" páginas · "+model.selected.size+" seleccionadas";
+  $("workspaceHistory").hidden=(!model.past.length&&!model.future.length)||!combined&&activeTool==="annotate";
   const scope=scopedControls[t.panel];if(resetPanels&&!combined&&scope&&$(scope).value==="selection")$("pageSelectionPanel").open=true;
   const normal=combined||!t.direct,numberApplies=normal||["split","booklet","protect","pdfimages","compress","grayscale","extracttext","extractimages"].includes(activeTool),
     metaApplies=normal||["split","ocr","protect"].includes(activeTool);
@@ -752,7 +753,7 @@ async function exportFiles(kind){
 }
 for(const button of document.querySelectorAll("[data-tool]"))button.onclick=()=>openTool(button.dataset.tool);
 $("homeButton").onclick=()=>{if(busy)return;clearPasswords();annotationEditor?.exitExpanded();$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
-$("layoutToggle").onclick=()=>{if(busy)return;combined=!combined;syncWorkspaceLayout(true);refresh();};
+$("layoutToggle").onclick=()=>{if(busy)return;combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
 $("goOrganizer").onclick=()=>openTool("organize");
 $("goNumber").onclick=()=>openTool("number");$("goMetadata").onclick=()=>openTool("metadata");
 for(const id of Object.values(scopedControls))$(id).addEventListener("change",()=>{if($(id).value==="selection")$("pageSelectionPanel").open=true;});
