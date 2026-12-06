@@ -36,12 +36,12 @@ const status=s=>$("status").textContent=s;
 const renderer=()=>rendererPromise||(rendererPromise=import("./renderer.mjs").catch(e=>{rendererPromise=null;throw e;}));
 let conversionPromise;
 const conversion=()=>conversionPromise||(conversionPromise=import("./conversion.mjs").catch(e=>{conversionPromise=null;throw e;}));
-function clearDownloads(){for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("conversionResult").textContent="";if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
+function clearDownloads(){for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
 function download(bytes,name,type="application/pdf"){
   const blob=bytes instanceof Blob?bytes:new Blob([bytes],{type}),url=URL.createObjectURL(blob);
   urls.push(url);const row=element("div",undefined,"download"),a=element("a",name),view=element("a","Abrir");
   a.href=url;a.download=name;row.append(a);if(blob.type!=="application/zip"){view.href=url;view.target="_blank";view.rel="noopener";row.append(view);}
-  $("downloads").append(row);
+  $("downloads").append(row);$("resultPlaceholder").hidden=true;
 }
 function setBusy(on){busy=on;$("homeButton").disabled=on;refresh();}
 async function getFont(key){
@@ -210,6 +210,11 @@ function refreshPrinting(){
   for(const id of ["back","printManual","printSeparate","printCreep","proofCount","printProof"])$(id).disabled=!active||!book;
   $("printReverse").disabled=!active||!book||!$("printManual").checked;
   $("gutter").disabled=!active||undo||mode==="split";$("marks").disabled=!active||undo||mode==="split";$("calibrate").disabled=busy;
+  $("printInputRow").hidden=!combined&&(undo||mode==="split");
+  $("printCutRow").hidden=!combined&&!undo&&mode!=="split"&&$("printInput").value==="single";
+  $("signatureRow").hidden=!combined&&!(book||undo);$("gutterRow").hidden=$("marksRow").hidden=!combined&&(undo||mode==="split");
+  for(const id of ["backRow","printManualRow","printSeparateRow","printCreepRow","proofCountRow","printProof"])$(id).hidden=!combined&&!book;
+  $("printReverseRow").hidden=!combined&&(!book||!$("printManual").checked);
   const p=printState?.plan;
   $("bookletInfo").textContent=p?p.items.length+" páginas lógicas · "+p.sides.length+" caras"+(p.folded?" · "+p.folded.sheets+" hojas · "+p.folded.padding+" blancos · orden verificado":"")+" · página final "+(p.w/p.sides[0].slots.length/MM).toFixed(1)+" × "+(p.h/MM).toFixed(1)+" mm.":n?n+" páginas organizadas · la vista previa calcula las caras y verifica el orden de imposición.":"Añade páginas para preparar la impresión.";
   refreshPrintNav();refreshProfiles();
@@ -401,7 +406,7 @@ function refreshConversion(){
     embedded:"Extrae imágenes raster decodificadas en PNG, no archivos originales ni gráficos vectoriales. Algunas máscaras o imágenes complejas se omiten; pueden aparecer zonas fuera del recorte."
   };
   $("conversionInfo").textContent=n+" página"+(n===1?"":"s")+" · "+descriptions[kind];
-  $("convertRun").textContent={images:"Exportar imágenes",compress:"Comprimir",gray:"Convertir a grises",text:"Extraer TXT",embedded:"Extraer imágenes"}[kind];
+  $("convertRun").textContent={images:"Exportar imágenes",compress:"Comprimir PDF",gray:"Convertir a grises",text:"Extraer TXT",embedded:"Extraer imágenes"}[kind];
 }
 function imageImportOptions(){return {paper:$("imagePaper").value,orientation:$("imageOrientation").value,dpi:Number($("imageDpi").value),margin:num("imageMargin")};}
 function sizeLabel(n){return n>=1024*1024?(n/(1024*1024)).toFixed(2)+" MiB":(n/1024).toFixed(1)+" KiB";}
@@ -566,7 +571,7 @@ function refresh(){
   $("prev").disabled=busy||offset===0;$("next").disabled=busy||offset+WINDOW>=n;$("window").disabled=busy||max===1;$("navigation").hidden=max===1;
   $("position").max=Math.max(1,n-k+1);
   for(const card of $("pages").querySelectorAll(".page-card")){const chosen=model.selected.has(card.dataset.id);card.classList.toggle("selected",chosen);card.querySelector("input").checked=chosen;card.querySelector("input").disabled=busy;card.querySelector(".handle").disabled=busy;card.querySelector(".thumbnail").disabled=busy;}
-
+  syncWorkspaceLayout();
 }
 function afterChange(changed,focus=false){if(!changed){refresh();return;}clearDownloads();invalidateVisuals();$("frontCount").value="";if(focus&&model.selected.size){const i=model.pages.findIndex(p=>model.selected.has(p.id));if(i>=0)offset=Math.floor(i/WINDOW)*WINDOW;}paintPages();scheduleAudit();}
 function choose(id){if(busy)return;model.toggle(id);refresh();}
@@ -652,7 +657,90 @@ async function reset(){
   annotationEditor?.reset();annotationImages=new Map();sources=new Map();model=new Workspace();offset=0;audit=null;bookmarkId=null;bookmarkLoaded=null;resetMetadata();clearPasswords();$("ocrResult").textContent="";$("ocrProgress").hidden=true;$("numberPages").checked=false;$("frontCount").value="";$("splitIntervals").value="";clearDownloads();status("Espacio de trabajo vacío.");setBusy(false);paintPages();
 }
 function edit(fn,focus=false){if(busy)return;try{afterChange(fn(),focus);}catch(e){status(e.message);}}
-function openTool(tool){if(busy||tool==="protect"&&!qpdfAvailable)return;clearPasswords();$("home").hidden=true;$("workspace").hidden=false;$("homeButton").hidden=false;$("workspaceTitle").textContent={organize:"Organizar y unir PDF",extract:"Extraer páginas",split:"Dividir PDF",interleave:"Intercalar escaneos",booklet:"Imposición e impresión",crop:"Recortar márgenes",resize:"Redimensionar páginas",watermark:"Marca de agua",number:"Numerar páginas",annotate:"Editor visual",ocr:"OCR local",metadata:"Metadatos",bookmarks:"Marcadores",protect:"Proteger PDF",imagepdf:"Imágenes a PDF",pdfimages:"PDF a imágenes",compress:"Comprimir PDF",grayscale:"Escala de grises",extracttext:"Extraer texto",extractimages:"Extraer imágenes"}[tool];$("splitPanel").open=tool==="split";$("interleavePanel").open=tool==="interleave";$("bookletPanel").open=tool==="booklet";$("annotationPanel").open=tool==="annotate";$("bookmarkPanel").open=tool==="bookmarks";$("ocrPanel").open=tool==="ocr";$("metadataPanel").open=tool==="metadata";$("securityPanel").open=tool==="protect"&&qpdfAvailable;$("editPanel").open=["crop","resize","watermark"].includes(tool);$("numberPanel").open=tool==="number";if($("editPanel").open)$("editKind").value=tool;$("imageImportPanel").open=tool==="imagepdf";const kinds={pdfimages:"images",compress:"compress",grayscale:"gray",extracttext:"text",extractimages:"embedded"};$("conversionPanel").open=Object.hasOwn(kinds,tool);if($("conversionPanel").open)$("convertKind").value=kinds[tool];refresh();window.scrollTo(0,0);if(tool==="annotate"&&model.pages.length&&!busy)void annotationEditor?.openSelected();}
+const TOOLS=Object.freeze({
+  organize:{title:"Organizar y unir PDF",hint:"Añade uno o varios documentos, arrastra las páginas y guarda el resultado.",pages:true,organizer:true},
+  extract:{title:"Extraer páginas",hint:"Marca las páginas que quieres conservar y exporta la selección.",pages:true},
+  split:{title:"Dividir PDF",hint:"Elige cómo repartir las páginas en varios archivos.",panel:"splitPanel",direct:true},
+  interleave:{title:"Intercalar escaneos",hint:"Añade primero los anversos y después los reversos; revisa el orden y aplica el intercalado.",panel:"interleavePanel",pages:true},
+  booklet:{title:"Imposición e impresión",hint:"Elige la operación, el formato de entrada y el papel. Comprueba la vista previa antes de generar.",panel:"bookletPanel",direct:true},
+  crop:{title:"Recortar márgenes",hint:"Indica los márgenes que quieres quitar. Previsualiza, aplica y guarda el PDF.",panel:"editPanel",edit:"crop"},
+  resize:{title:"Redimensionar páginas",hint:"Elige el tamaño de papel de destino. Previsualiza, aplica y guarda.",panel:"editPanel",edit:"resize"},
+  watermark:{title:"Marca de agua",hint:"Escribe el texto de la marca, ajusta su aspecto y aplícala antes de guardar.",panel:"editPanel",edit:"watermark"},
+  number:{title:"Numerar páginas",hint:"Comprueba si ya hay números, activa la numeración y elige una fuente. Después guarda.",panel:"numberPanel"},
+  annotate:{title:"Editor visual",hint:"Abre una página, elige una herramienta y dibuja sobre ella. Guarda el PDF cuando termines.",panel:"annotationPanel"},
+  ocr:{title:"OCR local",hint:"Selecciona los idiomas del escaneo y el formato de salida. Reconoce el texto sin conexión.",panel:"ocrPanel",direct:true},
+  metadata:{title:"Metadatos",hint:"Consulta los datos del documento, elige si deseas editarlos o eliminarlos y guarda una copia.",panel:"metadataPanel"},
+  bookmarks:{title:"Marcadores",hint:"Indica una página y el título de cada marcador. Después guarda el PDF.",panel:"bookmarkPanel"},
+  protect:{title:"Proteger PDF",hint:"Escribe y confirma una contraseña de apertura. Descarga el archivo cifrado.",panel:"securityPanel",direct:true},
+  imagepdf:{title:"Imágenes a PDF",hint:"Elige el papel antes de añadir las imágenes. Ordénalas y guarda un PDF.",pages:true,organizer:true},
+  pdfimages:{title:"PDF a imágenes",hint:"Elige JPG o PNG y la resolución. Exporta una imagen por página.",panel:"conversionPanel",kind:"images",direct:true},
+  compress:{title:"Comprimir PDF",hint:"Elige el método y el nivel de reducción. Compara el tamaño del archivo resultante.",panel:"conversionPanel",kind:"compress",direct:true},
+  grayscale:{title:"Escala de grises",hint:"Elige la resolución y convierte el PDF en páginas de imagen en gris.",panel:"conversionPanel",kind:"gray",direct:true},
+  extracttext:{title:"Extraer texto",hint:"Guarda el texto seleccionable como TXT. Para escaneos, usa OCR local.",panel:"conversionPanel",kind:"text",direct:true},
+  extractimages:{title:"Extraer imágenes",hint:"Recupera las imágenes incrustadas en PNG; varias imágenes se descargan en ZIP.",panel:"conversionPanel",kind:"embedded",direct:true}
+});
+let activeTool="organize",combined=false;
+const toolPanels=["bookmarkPanel","annotationPanel","editPanel","numberPanel","interleavePanel","splitPanel","bookletPanel","conversionPanel","ocrPanel","metadataPanel","securityPanel"];
+const scopedControls={editPanel:"editScope",conversionPanel:"convertScope",ocrPanel:"ocrScope",securityPanel:"protectScope",interleavePanel:"interleaveScope"};
+function syncWorkspaceLayout(resetPanels=false){
+  const t=TOOLS[activeTool],workspace=$("workspace"),organizing=combined||t.organizer;
+  workspace.dataset.layout=combined?"complete":"focused";workspace.dataset.activeTool=activeTool;
+  $("workspaceTitle").textContent=t.title;$("workspaceHint").textContent=combined?"Vista completa: combina varias herramientas sobre los mismos documentos.":t.hint;
+  $("layoutToggle").textContent=combined?"Vista simplificada":"Vista completa";$("layoutToggle").setAttribute("aria-pressed",String(combined));$("layoutToggle").disabled=busy;
+  for(const id of toolPanels){
+    const panel=$(id);panel.classList.add("tool-panel");panel.classList.toggle("current-tool",id===t.panel);
+    // Keep unavailable encryption hidden even in the full workspace.
+    const visible=(combined||id===t.panel)&&(id!=="securityPanel"||qpdfAvailable);
+    panel.classList.toggle("inactive-tool",!visible);
+    if(resetPanels)panel.open=id===t.panel&&visible;
+  }
+  $("toolSettings").hidden=!combined&&!t.panel;
+  $("organizerActions").hidden=!organizing;$("goOrganizer").hidden=organizing;$("goOrganizer").disabled=busy;
+  $("normalExport").hidden=activeTool==="protect"||!combined&&t.direct===true;
+  $("exportAll").hidden=!combined&&(t.direct||activeTool==="extract");
+  $("exportSelected").hidden=!combined&&activeTool!=="organize"&&activeTool!=="extract";
+  $("exportSelected").classList.toggle("primary",!combined&&activeTool==="extract");
+  $("saveHeading").textContent=activeTool==="extract"&&!combined?"Guardar selección":"Guardar resultado";
+  $("exportAll").textContent=!combined&&activeTool==="number"?"Guardar PDF numerado":"Guardar PDF";
+  if(!combined&&activeTool==="number"&&!$("numberPages").checked)$("exportAll").disabled=true;
+  $("saveHint").textContent=t.edit&&!combined?"Se guardan los cambios que hayas aplicado; la vista previa no modifica el documento.":!combined&&activeTool==="interleave"?"Aplica el intercalado antes de guardar.":"";
+  $("saveHint").hidden=!$("saveHint").textContent;
+  $("dropTitle").textContent=activeTool==="imagepdf"?"Añadir imágenes":activeTool==="interleave"?"Añadir anversos y reversos":"Añadir PDF o imágenes";
+  $("dropHint").textContent=sources.size?"Añadir más archivos a los documentos abiertos":"Selecciona o arrastra archivos";
+  if(resetPanels){
+    $("pageSelectionPanel").open=combined||!!t.pages;
+    $("selectionAdvanced").open=combined;$("organizerAdvanced").open=combined;
+    $("printAdvanced").open=combined;$("ocrAdvanced").open=combined;
+    $("imageImportPanel").open=activeTool==="imagepdf";
+  }
+  $("pageSelectionPanel").hidden=$("editor").hidden;
+  $("pageSelectionSummary").textContent=(organizing?"2. Organizar páginas":"Ver y seleccionar páginas")+" · "+model.pages.length+" páginas · "+model.selected.size+" seleccionadas";
+  $("workspaceHistory").hidden=(!model.past.length&&!model.future.length)||!combined&&activeTool==="annotate";
+  const scope=scopedControls[t.panel];if(resetPanels&&!combined&&scope&&$(scope).value==="selection")$("pageSelectionPanel").open=true;
+  const normal=combined||!t.direct,numberApplies=normal||["split","booklet","protect","pdfimages","compress","grayscale","extracttext","extractimages"].includes(activeTool),
+    metaApplies=normal||["split","ocr","protect"].includes(activeTool);
+  const number=numberApplies&&$("numberPages").checked,meta=metaApplies&&$("metaMode").value!=="default";
+  $("exportSettings").hidden=!model.pages.length||(!numberApplies&&!metaApplies);
+  $("goNumber").hidden=!numberApplies||activeTool==="number";$("goMetadata").hidden=!metaApplies||activeTool==="metadata";
+  $("goNumber").disabled=$("goMetadata").disabled=busy;
+  const settings=[];if(numberApplies)settings.push(number?"Numeración activada":"Sin numeración añadida");if(metaApplies)settings.push(meta?($("metaMode").value==="strip"?"Metadatos: eliminar":"Metadatos: personalizados"):"Metadatos: predeterminados");
+  $("exportSettingsText").textContent=settings.join(" · ");
+  $("resultPlaceholder").hidden=!!$("downloads").children.length;
+  $("openWorkspaceNote").hidden=!model.pages.length;
+  $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Al cambiar de herramienta se conservan las ediciones; las descargas pendientes se sustituyen.";
+}
+function openTool(tool){
+  if(busy||!Object.hasOwn(TOOLS,tool)||tool==="protect"&&!qpdfAvailable)return;
+  clearPasswords();annotationEditor?.exitExpanded();
+  // Result links belong to the tool that generated them. In particular, never
+  // present a previous plaintext export as the result of the protection tool.
+  if(activeTool!==tool){clearDownloads();status("");}
+  activeTool=tool;const t=TOOLS[tool];
+  $("home").hidden=true;$("workspace").hidden=false;$("homeButton").hidden=false;
+  if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;
+  syncWorkspaceLayout(true);refresh();window.scrollTo(0,0);
+  if(tool==="annotate"&&model.pages.length&&!busy)void annotationEditor?.openSelected();
+}
 async function exportFiles(kind){
   if(busy)return;const pages=kind==="selected"?model.chosen():[...model.pages];if(!pages.length){status("Selecciona páginas primero.");return;}
   if(!approveNumbering())return;
@@ -673,6 +761,10 @@ async function exportFiles(kind){
 }
 for(const button of document.querySelectorAll("[data-tool]"))button.onclick=()=>openTool(button.dataset.tool);
 $("homeButton").onclick=()=>{if(busy)return;clearPasswords();annotationEditor?.exitExpanded();$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
+$("layoutToggle").onclick=()=>{if(busy)return;combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
+$("goOrganizer").onclick=()=>openTool("organize");
+$("goNumber").onclick=()=>openTool("number");$("goMetadata").onclick=()=>openTool("metadata");
+for(const id of Object.values(scopedControls))$(id).addEventListener("change",()=>{if($(id).value==="selection")$("pageSelectionPanel").open=true;});
 $("search").oninput=()=>{const q=$("search").value.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").trim();let count=0;for(const b of document.querySelectorAll("[data-tool]")){b.hidden=!b.dataset.search.includes(q);if(b.dataset.tool==="protect"&&!qpdfAvailable)b.hidden=true;if(!b.hidden)count++;}$("noTools").hidden=!!count;};
 $("files").onchange=e=>{const files=Array.from(e.target.files);e.target.value="";void add(files);};$("drop").ondragover=e=>e.preventDefault();$("drop").ondrop=e=>{e.preventDefault();void add(Array.from(e.dataTransfer.files));};
 $("reset").onclick=()=>void reset();
@@ -700,8 +792,8 @@ $("bookmarkSelected").onclick=()=>{const p=model.chosen()[0];if(p){bookmarkId=p.
 $("bookmarkSave").onclick=()=>edit(()=>model.setBookmark(bookmarkId,bookmarkTitle($("bookmarkTitle").value)));
 $("bookmarkRemove").onclick=()=>edit(()=>model.setBookmark(bookmarkId,""));
 $("metaSource").onchange=()=>void loadMetadata();
-$("metaCopy").onclick=()=>{if(!metaSnapshot)return;for(const k of ["Title","Author","Subject","Keywords"])$("meta"+k).value=(metaSnapshot.values[k]||"").slice(0,1000);$("metaMode").value="edit";clearDownloads();refreshMetadata();};
-$("metaMode").onchange=()=>{clearDownloads();refreshMetadata();};
+$("metaCopy").onclick=()=>{if(!metaSnapshot)return;for(const k of ["Title","Author","Subject","Keywords"])$("meta"+k).value=(metaSnapshot.values[k]||"").slice(0,1000);$("metaMode").value="edit";clearDownloads();refresh();};
+$("metaMode").onchange=()=>{clearDownloads();refresh();};
 for(const k of ["Title","Author","Subject","Keywords"])$("meta"+k).oninput=clearDownloads;
 for(const id of ["protectPassword","protectConfirm"])$(id).oninput=()=>{clearDownloads();refreshProtection();};
 $("protectScope").onchange=()=>{clearDownloads();refreshProtection();};

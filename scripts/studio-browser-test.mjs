@@ -25,7 +25,79 @@ async function run(browserType,name){
     assert.ok(await page.evaluate(()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)>=44),"safe-area clearance");
     await page.setViewportSize({width:820,height:1180});
     await page.locator("#search").fill("extraer texto");assert.equal(await page.locator("[data-tool]:visible").count(),1);await page.locator("#search").clear();
-    await page.locator('[data-tool="organize"]').click();await page.locator("#files").setInputFiles(file);
+
+    const openFocused=async tool=>{
+      if(await page.locator("#homeButton").isVisible())await page.locator("#homeButton").click();
+      await page.locator('[data-tool="'+tool+'"]').click();
+      await page.waitForFunction(t=>document.querySelector("#workspace").dataset.activeTool===t&&!document.querySelector("#layoutToggle").disabled,tool);
+    };
+    const visiblePanels=async()=>page.locator("#toolSettings > .tool-panel:visible").evaluateAll(els=>els.map(e=>e.id));
+    const focusedTools={
+      organize:null,extract:null,split:"splitPanel",interleave:"interleavePanel",booklet:"bookletPanel",
+      crop:"editPanel",resize:"editPanel",watermark:"editPanel",number:"numberPanel",annotate:"annotationPanel",
+      imagepdf:null,pdfimages:"conversionPanel",compress:"conversionPanel",grayscale:"conversionPanel",extracttext:"conversionPanel",extractimages:"conversionPanel",
+      ocr:"ocrPanel",metadata:"metadataPanel",bookmarks:"bookmarkPanel",protect:"securityPanel"
+    };
+    const direct=new Set(["split","booklet","pdfimages","compress","grayscale","extracttext","extractimages","ocr","protect"]);
+    const protectionEnabled=await page.locator('[data-tool="protect"]').isVisible();
+    for(const [tool,panel] of Object.entries(focusedTools)){
+      if(tool==="protect"&&!protectionEnabled)continue;
+      await openFocused(tool);
+      assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"focused");
+      assert.deepEqual(await visiblePanels(),panel?[panel]:[],tool+" has unrelated options");
+      if(panel)assert.ok(await page.locator("#"+panel).evaluate(e=>e.open));
+      assert.equal(await page.locator("#normalExport").isHidden(),direct.has(tool),tool+" wrong export action");
+      if(["crop","resize","watermark"].includes(tool))assert.ok(await page.locator("#editKind").isHidden());
+      if(panel==="conversionPanel")assert.ok(await page.locator("#convertKind").isHidden());
+      await page.setViewportSize({width:320,height:780});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),tool+" overflows mobile");
+      await page.setViewportSize({width:820,height:1180});
+    }
+    await openFocused("compress");
+    await page.locator("#files").setInputFiles(file);
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===3);
+    assert.ok(!(await page.locator("#pageSelectionPanel").evaluate(e=>e.open)));
+    assert.ok(await page.locator("#pages").isHidden());assert.ok(await page.locator("#convertRun").isVisible());
+    await page.locator("#convertScope").selectOption("selection");
+    assert.ok(await page.locator("#pageSelectionPanel").evaluate(e=>e.open));assert.ok(await page.locator("#organizerActions").isHidden());
+    await page.locator("#none").click();await page.locator(".page-card input").nth(1).check();
+    await page.locator("#convertRun").click();await page.waitForFunction(()=>!document.querySelector("#convertRun").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    const readFocused=async()=>PDFDocument.load(Uint8Array.from(await page.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
+    assert.equal((await readFocused()).getPageCount(),1);
+    const idsBefore=await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id));
+    await openFocused("extract");
+    assert.equal(await page.locator("#downloads a[download]").count(),0,"previous tool output must not remain in the new tool");
+    assert.ok(await page.locator("#exportAll").isHidden());assert.ok(await page.locator("#exportSelected").isVisible());
+    await page.locator("#exportSelected").click();await page.waitForFunction(()=>!document.querySelector("#exportSelected").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),1);
+    await openFocused("crop");
+    assert.ok(await page.locator("#cropOptions").isVisible());assert.ok(await page.locator("#resizeOptions").isHidden());assert.ok(await page.locator("#watermarkOptions").isHidden());
+    await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#applyEdit").click();
+    await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled&&document.querySelectorAll(".page-source")[1].textContent.includes("editada"));
+    await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    const croppedFocused=await readFocused();assert.equal(croppedFocused.getPage(0).getWidth(),200);assert.ok(Math.abs(croppedFocused.getPage(1).getWidth()-(210-5*72/25.4))<.01);
+    await openFocused("booklet");assert.ok(await page.locator("#printCutRow").isHidden());
+    assert.ok(!(await page.locator("#printAdvanced").evaluate(e=>e.open)));
+    await page.locator("#printInput").selectOption("double");assert.ok(await page.locator("#printCutRow").isVisible());
+    await page.locator("#printInput").selectOption("single");assert.ok(await page.locator("#printCutRow").isHidden());
+    await page.locator("#printMode").selectOption("split");assert.ok(await page.locator("#printInputRow").isHidden());assert.ok(await page.locator("#printCutRow").isVisible());
+    await page.locator("#printMode").selectOption("booklet");
+    await page.locator("#printAdvanced > summary").click();await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
+    await openFocused("metadata");await page.locator("#metaMode").selectOption("strip");assert.match(await page.locator("#exportSettingsText").innerText(),/Metadatos: eliminar/);
+    await openFocused("number");assert.ok(await page.locator("#exportAll").isDisabled());await page.locator("#numberPages").check();assert.match(await page.locator("#exportSettingsText").innerText(),/Numeración activada/);assert.ok(!(await page.locator("#exportAll").isDisabled()));await page.locator("#numberPages").uncheck();
+    await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);
+    assert.ok((await page.locator(".page-source").nth(1).innerText()).includes("editada"));await page.locator("#undo").click();
+    assert.ok(!(await page.locator(".page-source").nth(1).innerText()).includes("editada"));
+    // Reset settings intentionally modified by this focused test before the
+    // independent end-to-end suite. Closing documents does not reset tool UI.
+    await openFocused("crop");await page.locator("#editScope").selectOption("all");await page.locator("#cropLeft").fill("0");
+    await openFocused("compress");await page.locator("#convertScope").selectOption("all");
+    await openFocused("organize");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    await page.locator("#layoutToggle").click();
+    assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"complete");
+    assert.ok(await page.locator("#splitPanel > summary").isVisible());assert.ok(await page.locator("#bookletPanel > summary").isVisible());
+    console.log(name+": focused tool routes, export actions, conditional settings, selection, state preservation and 320px layout passed");
+    await page.locator("#files").setInputFiles(file);
     await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
     assert.match(await page.locator("#counts").innerText(),/3 páginas/);
     const labels=()=>page.locator(".page-source").allTextContents();
@@ -217,7 +289,7 @@ async function run(browserType,name){
     const info=await page.evaluate(async()=>({manifest:await(await fetch("./manifest.webmanifest")).json(),scopes:(await navigator.serviceWorker.getRegistrations()).map(r=>r.scope),keys:await caches.keys(),bg:getComputedStyle(document.body).backgroundColor}));assert.equal(info.manifest.id,"./libellus-studio");assert.ok(info.scopes.includes(url)&&info.scopes.includes(origin+"/Libellus/"));assert.ok(info.keys.some(k=>k.startsWith("archaiosmagister-libellus-studio-")));assert.ok(info.keys.some(k=>k.startsWith("archaiosmagister-libellus-"+origin+"/Libellus/")));assert.equal(info.bg,"rgb(0, 0, 0)");
     await page.locator("#accent").selectOption("blue");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
-    await context.setOffline(true);await page.reload({waitUntil:"load"});assert.equal(await page.locator("#accent").inputValue(),"blue");await page.locator('[data-tool="organize"]').click();await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
+    await context.setOffline(true);await page.reload({waitUntil:"load"});assert.equal(await page.locator("#accent").inputValue(),"blue");await page.locator('[data-tool="organize"]').click();assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"focused");await page.locator("#layoutToggle").click();await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
     await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
     await page.locator("#bookletPanel > summary").click();await page.locator(".printer-profiles summary").click();assert.ok(await page.locator("#printProfile option").filter({hasText:"Aula"}).count());
     await page.locator("#conversionPanel > summary").click();await page.locator("#convertKind").selectOption("text");await page.locator("#convertRun").click();await ready(1);assert.match(await page.locator("#conversionResult").innerText(),/0 de 3 páginas/);
