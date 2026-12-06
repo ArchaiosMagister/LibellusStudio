@@ -92,26 +92,49 @@ async function run(browserType,name){
     await page.locator("#convertRun").click();await page.waitForFunction(()=>!document.querySelector("#convertRun").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const readFocused=async()=>PDFDocument.load(Uint8Array.from(await page.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
     assert.equal((await readFocused()).getPageCount(),1);
+    // A selected result must not remain available for a changed selection.
+    await page.locator(".page-card input").nth(0).check();
+    assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await page.locator(".page-card input").nth(0).uncheck();
     const idsBefore=await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id));
     await openFocused("extract");
     assert.equal(await page.locator("#downloads a[download]").count(),0,"previous tool output must not remain in the new tool");
     assert.ok(await page.locator("#exportAll").isHidden());assert.ok(await page.locator("#exportSelected").isVisible());
     await page.locator("#exportSelected").click();await page.waitForFunction(()=>!document.querySelector("#exportSelected").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     assert.equal((await readFocused()).getPageCount(),1);
+    await page.locator(".page-card input").nth(2).check();assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await page.locator(".page-card input").nth(2).uncheck();
     await openFocused("crop");
     assert.ok(await page.locator("#cropOptions").isVisible());assert.ok(await page.locator("#resizeOptions").isHidden());assert.ok(await page.locator("#watermarkOptions").isHidden());
     await captureOptions("crop-dark-tablet");
-    await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#applyEdit").click();
+    await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#editPreview").click();
+    await page.waitForFunction(()=>document.querySelector("#editAfter canvas")&&!document.querySelector("#editPreview").disabled);
+    await page.locator("#cropLeft").fill("6");
+    assert.equal(await page.locator("#editAfter canvas").count(),0);assert.equal(await page.locator("#editBefore canvas").count(),1);
+    assert.match(await page.locator("#editAfterState").innerText(),/Ajustes modificados/);
+    await page.locator("#cropLeft").fill("5");await page.locator("#applyEdit").click();
     await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled&&document.querySelectorAll(".page-source")[1].textContent.includes("editada"));
     await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const croppedFocused=await readFocused();assert.equal(croppedFocused.getPage(0).getWidth(),200);assert.ok(Math.abs(croppedFocused.getPage(1).getWidth()-(210-5*72/25.4))<.01);
     await openFocused("booklet");assert.ok(await page.locator("#printCutRow").isHidden());
     assert.ok(!(await page.locator("#printAdvanced").evaluate(e=>e.open)));
     await page.locator("#printInput").selectOption("double");assert.ok(await page.locator("#printCutRow").isVisible());
+    await page.locator("#printCut").fill("");
     await page.locator("#printInput").selectOption("single");assert.ok(await page.locator("#printCutRow").isHidden());
+    await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),2);
     await page.locator("#printMode").selectOption("split");assert.ok(await page.locator("#printInputRow").isHidden());assert.ok(await page.locator("#printCutRow").isVisible());
-    await page.locator("#printMode").selectOption("booklet");
-    await page.locator("#printAdvanced > summary").click();await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
+    await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled);
+    assert.match(await page.locator("#status").innerText(),/Revisa los valores/);assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await page.locator("#printCut").fill("50");await page.locator("#printMode").selectOption("booklet");
+    await page.locator("#printAdvanced > summary").click();
+    await page.locator("#margin").fill("0.3");await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled);
+    assert.match(await page.locator("#status").innerText(),/Revisa los valores/);assert.equal(await page.locator("#downloads a[download]").count(),0);
+    // Calibration overrides margins/cut, so unrelated invalid draft inputs
+    // must not prevent generating the independent calibration sheet.
+    await page.locator("#calibrate").click();await page.waitForFunction(()=>!document.querySelector("#calibrate").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),4);await page.locator("#margin").fill("0");
+    await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
     const checkStyle=await page.locator("#printManualRow").evaluate(e=>({border:getComputedStyle(e).borderColor,accent:getComputedStyle(e.querySelector("input")).accentColor,background:getComputedStyle(e).backgroundColor}));
     assert.equal(checkStyle.border,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
     await captureOptions("booklet-advanced-dark-tablet");
@@ -130,6 +153,19 @@ async function run(browserType,name){
     await openFocused("crop");await page.locator("#editScope").selectOption("all");await page.locator("#cropLeft").fill("0");
     await openFocused("compress");await page.locator("#convertScope").selectOption("all");
     await openFocused("organize");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    // The second page is deliberately too small for the watermark. An
+    // apparently successful first page must never commit a broken operation.
+    const awkward=await PDFDocument.create();awkward.addPage([240,300]);awkward.addPage([8,8]);
+    await openFocused("watermark");await page.locator("#files").setInputFiles({name:"mixed-sizes.pdf",mimeType:"application/pdf",buffer:Buffer.from(await awkward.save())});
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===2);
+    await page.locator("#editScope").selectOption("all");await page.locator("#watermarkText").fill("BORRADOR DE PRUEBA");
+    await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    assert.match(await page.locator("#status").innerText(),/marca de agua no cabe/);
+    assert.ok((await page.locator(".page-source").allTextContents()).every(x=>!x.includes("editada")));
+    await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    assert.equal((await readFocused()).getPageCount(),2);
+    await page.locator("#watermarkText").fill("");await openFocused("organize");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
+    console.log(name+": regression checks for stale selections, preview invalidation, disabled/irrelevant inputs and atomic edits");
     await page.locator("#layoutToggle").click();
     assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"complete");
     assert.ok(await page.locator("#splitPanel > summary").isVisible());assert.ok(await page.locator("#bookletPanel > summary").isVisible());

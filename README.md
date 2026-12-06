@@ -2,7 +2,7 @@
 
 Herramientas PDF locales, organizador, impresión de folletos, conversiones, anotaciones, OCR y protección AES-256. Aplicación web instalable e independiente de Libellus.
 
-**Versión:** 1.0.0 (cierre de interfaz). La publicación depende de la validación completa de Chromium y WebKit, incluida la prueba de cifrado independiente.
+**Versión:** 1.0.1 (mantenimiento y corrección de errores). La publicación depende de la validación completa de Chromium y WebKit, incluida la prueba de cifrado independiente.
 
 [Documentación técnica, funciones y límites](README-STUDIO.md) · [Validación y despliegue](.github/workflows/studio-validation.yml)
 

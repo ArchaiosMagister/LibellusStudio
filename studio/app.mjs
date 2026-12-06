@@ -15,6 +15,7 @@ let model=new Workspace(),sources=new Map(),sourceId=0,busy=false,offset=0,rende
 let localFont=null,pagella=null,audit=null,auditEpoch=0,auditQueue=Promise.resolve(),editPreviewPage=null,printState=null;
 let annotationEditor=null,annotationImages=new Map(),imageSerial=0;
 let ocrController=null,bookmarkId=null,bookmarkLoaded=null,metaSnapshot=null,protectController=null;
+let resultSelection=null,updateInFlight=false;
 const qpdfAvailable=document.documentElement.dataset.qpdf==="12.4.3";
 const PROFILE_KEY="libellus-studio:v1:printer-profiles";
 const PROFILE_FIELDS=["paper","margin","gutter","marks","printManual","printReverse","printCreep"];
@@ -36,14 +37,15 @@ const status=s=>$("status").textContent=s;
 const renderer=()=>rendererPromise||(rendererPromise=import("./renderer.mjs").catch(e=>{rendererPromise=null;throw e;}));
 let conversionPromise;
 const conversion=()=>conversionPromise||(conversionPromise=import("./conversion.mjs").catch(e=>{conversionPromise=null;throw e;}));
-function clearDownloads(){for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
+function selectionKey(){return model.pages.filter(p=>model.selected.has(p.id)).map(p=>p.id).join(",");}
+function clearDownloads(){resultSelection=null;for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
 function download(bytes,name,type="application/pdf"){
   const blob=bytes instanceof Blob?bytes:new Blob([bytes],{type}),url=URL.createObjectURL(blob);
   urls.push(url);const row=element("div",undefined,"download"),a=element("a",name),view=element("a","Abrir");
   a.href=url;a.download=name;row.append(a);if(blob.type!=="application/zip"){view.href=url;view.target="_blank";view.rel="noopener";row.append(view);}
   $("downloads").append(row);$("resultPlaceholder").hidden=true;
 }
-function setBusy(on){busy=on;$("homeButton").disabled=on;refresh();}
+function setBusy(on){busy=on;$("homeButton").disabled=on;$("update").disabled=on||updateInFlight;refresh();}
 async function getFont(key){
   if(!window.fontkit)throw Error("Motor de fuentes no disponible.");
   if(key==="palatino"){
@@ -80,8 +82,13 @@ function invalidateVisuals(){
 }
 function editTargets(){return $("editScope").value==="selection"?model.chosen():model.pages;}
 function num(id){
-  const e=$(id);if(!e.value||!e.checkValidity()||!Number.isFinite(Number(e.value)))throw Error("Revisa los valores de "+(e.closest("label")?.textContent||id)+".");
-  return Number(e.value);
+  const e=$(id);
+  // Busy operations disable the real inputs. Disabled form controls are
+  // barred from constraint validation; check an enabled copy in that case.
+  const field=e.disabled?e.cloneNode(true):e;
+  if(field!==e){field.disabled=false;field.value=e.value;}
+  if(field.value===""||!field.checkValidity()||!Number.isFinite(field.valueAsNumber))throw Error("Revisa los valores de "+(e.closest("label")?.textContent||id)+".");
+  return field.valueAsNumber;
 }
 function editOperation(p){
   const kind=$("editKind").value;
@@ -101,6 +108,10 @@ function pendingEdits(){
 function refreshEdit(){
   const kind=$("editKind").value,targets=editTargets(),custom=$("resizePaper").value==="custom";
   if(editPreviewPage&&targets[0]?.id!==editPreviewPage.id){clearVisual("editBefore");clearVisual("editAfter");$("editVisual").hidden=true;editPreviewPage=null;}
+  // Retain the original canvas for the crop handles, but never show an
+  // obsolete result as if it represented the current settings.
+  let draft=null;try{if(targets.length)draft=JSON.stringify(editOperation(targets[0]));}catch{}
+  if(editPreviewPage&&(editPreviewPage.operation===null||draft!==editPreviewPage.operation)){clearVisual("editAfter");$("editAfterState").textContent="Ajustes modificados. Pulsa Vista previa para actualizar el resultado.";editPreviewPage.operation=null;}
   $("cropOptions").hidden=kind!=="crop";$("resizeOptions").hidden=kind!=="resize";$("watermarkOptions").hidden=kind!=="watermark";
   $("customWRow").hidden=$("customHRow").hidden=!custom;
   for(const e of $("editPanel").querySelectorAll("input,select"))e.disabled=busy||!model.pages.length;
@@ -172,15 +183,21 @@ async function previewEdit(){
     const beforeDoc=await composed([p]),afterDoc=await composed([after]);
     const before=await renderPreviewDoc(beforeDoc),result=await renderPreviewDoc(afterDoc);
     clearVisual("editBefore");clearVisual("editAfter");$("editBefore").append(before);$("editAfter").append(result);
-    editPreviewPage={id:p.id,dims:dimensions(p)};$("editVisual").hidden=false;updateCropRect();status("Vista previa del resultado, primera página.");
+    editPreviewPage={id:p.id,dims:dimensions(p),operation:JSON.stringify(op)};$("editAfterState").textContent="Resultado PDF · primera página del ámbito";$("editVisual").hidden=false;updateCropRect();status("Vista previa del resultado, primera página.");
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
 async function applyEdit(){
   if(busy)return;setBusy(true);
   try{
-    const entries=pendingEdits(),p=editTargets()[0],after={...p,ops:[...(p.ops||[]),entries[0][1]]};
-    // Validate the actual PDF serialization before committing a reversible transaction.
-    await (await composed([after])).save();
+    const entries=pendingEdits(),mapping=new Map(entries),targets=[...editTargets()];
+    // Validate every target, not just the first (a later tiny page or an
+    // invalid content stream can fail even when the first one succeeds).
+    // Bounded batches avoid constructing a second full workspace in memory.
+    for(let i=0;i<targets.length;i+=WINDOW){
+      const batch=targets.slice(i,i+WINDOW).map(p=>({...p,ops:[...(p.ops||[]),mapping.get(p.id)]}));
+      status("Validando edición: "+Math.min(i+WINDOW,targets.length)+"/"+targets.length+" páginas…");
+      await (await composed(batch)).save();
+    }
     afterChange(model.applyEdits(entries));status("Edición aplicada a "+entries.length+" páginas. Puedes deshacerla.");
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
@@ -193,8 +210,9 @@ async function previewNumber(){
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
 function printOptions(){
-  const mode=$("printMode").value;
-  return {mode,input:mode==="unbooklet"||mode==="split"?"double":$("printInput").value,paper:$("paper").value,range:"",cut:num("printCut"),margin:num("margin"),gutter:num("gutter"),signature:mode==="booklet"||mode==="unbooklet"?Number($("signature").value):0,preserveBack:$("back").checked,marks:$("marks").checked,manual:mode==="booklet"&&$("printManual").checked,reverseBacks:$("printReverse").checked,separateSignatures:mode==="booklet"&&$("printSeparate").checked,rtl:$("printRTL").checked,creep:mode==="booklet"?num("printCreep"):0,numberPages:$("numberPages").checked,skipCover:$("skipCover").checked,footerFont:$("footerFont").value};
+  const mode=$("printMode").value,book=mode==="booklet",single=mode==="unbooklet"||mode==="split",input=single?"double":$("printInput").value,manual=book&&$("printManual").checked;
+  // Only validate settings that actually affect the selected operation.
+  return {mode,input,paper:$("paper").value,range:"",cut:input==="single"?50:num("printCut"),margin:num("margin"),gutter:single?0:num("gutter"),signature:book||mode==="unbooklet"?Number($("signature").value):0,preserveBack:book&&$("back").checked,marks:!single&&$("marks").checked,manual,reverseBacks:manual&&$("printReverse").checked,separateSignatures:book&&$("printSeparate").checked,rtl:$("printRTL").checked,creep:book?num("printCreep"):0,numberPages:$("numberPages").checked,skipCover:$("skipCover").checked,footerFont:$("footerFont").value};
 }
 async function printInput(){
   const opts=printOptions(),doc=await composed(model.pages),assembled=await window.PDFLib.PDFDocument.load(await doc.save());
@@ -324,7 +342,7 @@ async function specialPrint(kind){
   if(busy)return;if(kind==="proof"&&!approveNumbering())return;setBusy(true);clearDownloads();
   try{
     let files;
-    if(kind==="calibration")files=await calibration(window.PDFLib,{...printOptions(),numberPages:false});
+    if(kind==="calibration"){const manual=$("printMode").value==="booklet"&&$("printManual").checked;files=await calibration(window.PDFLib,{paper:$("paper").value,cut:50,rtl:$("printRTL").checked,manual,reverseBacks:manual&&$("printReverse").checked});}
     else{const {opts,assembled}=await printInput();files=await generateProof(window.PDFLib,[assembled],opts,Number($("proofCount").value));}
     for(const f of files)download(f.bytes,"Libellus_"+(kind==="calibration"?"calibracion_":"")+f.suffix+".pdf");
     status("PDF de "+(kind==="calibration"?"calibración":"prueba parcial")+" preparado.");
@@ -416,7 +434,7 @@ async function convertDocument(){
   if(!pages.length)return;
   if((kind==="gray"||kind==="compress"&&mode==="raster")&&!rasterWarning())return;
   if(!approveNumbering())return;
-  setBusy(true);clearDownloads();
+  setBusy(true);clearDownloads();if($("convertScope").value==="selection")resultSelection=selectionKey();
   const result=$("conversionResult"),progress=(i,n)=>{const s="Procesando "+i+"/"+n+"…";status(s);result.textContent=s;};
   try{
     const c=await conversion(),doc=await composed(pages,$("numberPages").checked),bytes=await doc.save();
@@ -505,7 +523,7 @@ async function runOCR(){
   const pages=$("ocrScope").value==="selection"?model.chosen():[...model.pages],languages=[...document.querySelectorAll('input[name="ocrLang"]:checked')].map(e=>e.value),searchable=$("ocrOutput").value==="both",skipText=$("ocrSkip").checked;
   if(!pages.length||pages.length>100||languages.length<1||languages.length>3)return;
   if(!skipText&&searchable&&!confirm("Forzar OCR en páginas con texto puede duplicar la capa de texto seleccionable. ¿Continuar?"))return;
-  ocrController=new AbortController();setBusy(true);clearDownloads();
+  ocrController=new AbortController();setBusy(true);clearDownloads();if($("ocrScope").value==="selection")resultSelection=selectionKey();
   const result=$("ocrResult"),bar=$("ocrProgress"),signal=ocrController.signal;
   bar.hidden=false;bar.value=0;result.textContent="Preparando páginas…";
   try{
@@ -537,7 +555,7 @@ async function runProtection(){
   catch(e){$("protectResult").textContent=e.message;return;}
   if(!approveNumbering()){clearPasswords();refreshProtection();return;}
   const pages=[...protectionPages()];
-  protectController=new AbortController();setBusy(true);clearDownloads();clearPasswords();
+  protectController=new AbortController();setBusy(true);clearDownloads();if($("protectScope").value==="selection")resultSelection=selectionKey();clearPasswords();
   const result=$("protectResult"),signal=protectController.signal;
   let bytes;
   try{
@@ -553,6 +571,7 @@ async function runProtection(){
   finally{if(bytes)bytes.fill(0);password="";clearPasswords();protectController=null;setBusy(false);}
 }
 function refresh(){
+  if(resultSelection!==null&&resultSelection!==selectionKey()){const hadOutput=!!urls.length;clearDownloads();if(hadOutput)status("La selección ha cambiado. Genera de nuevo el resultado.");}
   const n=model.pages.length,k=model.selected.size;
   $("counts").textContent=n+" páginas · "+sources.size+" documento(s) de origen";
   $("selectionCount").textContent=k+" seleccionadas";
@@ -744,7 +763,7 @@ function openTool(tool){
 async function exportFiles(kind){
   if(busy)return;const pages=kind==="selected"?model.chosen():[...model.pages];if(!pages.length){status("Selecciona páginas primero.");return;}
   if(!approveNumbering())return;
-  setBusy(true);clearDownloads();
+  setBusy(true);clearDownloads();if(kind==="selected")resultSelection=selectionKey();
   try{
     if(kind==="split"){
       const {parts,omitted,names}=splitSettings(pages);if(parts.length>100)throw Error("Máximo 100 archivos por operación. Aumenta el tamaño de cada parte.");
@@ -778,7 +797,7 @@ $("halfTurn").onclick=()=>edit(()=>model.rotate(180));
 $("interleaveScope").onchange=()=>{$("frontCount").value="";refreshInterleave();};
 $("frontCount").oninput=()=>refreshInterleave();
 for(const id of ["reverseBacks","rotateBacks"])$(id).onchange=()=>refreshInterleave();
-$("applyInterleave").onclick=()=>{const {frontCount,options}=interleaveSettings();edit(()=>model.interleave(frontCount,options),true);status("Intercalado aplicado. Comprueba el orden de las miniaturas; puedes deshacerlo.");};
+$("applyInterleave").onclick=()=>{if(busy)return;try{const {frontCount,options}=interleaveSettings(),changed=model.interleave(frontCount,options);afterChange(changed,true);status(changed?"Intercalado aplicado. Comprueba el orden de las miniaturas; puedes deshacerlo.":"Las páginas ya están en ese orden.");}catch(e){status(e.message);}};
 $("selectRange").onclick=()=>{try{model.select(selection($("range").value,model.pages.length).map(i=>model.pages[i].id));refresh();}catch(e){status(e.message);}};
 $("undo").onclick=()=>edit(()=>model.undo(),true);$("redo").onclick=()=>edit(()=>model.redo(),true);
 $("left").onclick=()=>edit(()=>model.rotate(-90));$("right").onclick=()=>edit(()=>model.rotate(90));$("duplicate").onclick=()=>edit(()=>model.duplicate(),true);$("delete").onclick=()=>edit(()=>model.remove());$("reverse").onclick=()=>edit(()=>model.reverse(),true);
@@ -806,7 +825,7 @@ $("convertRun").onclick=()=>void convertDocument();
 for(const e of $("conversionPanel").querySelectorAll("input,select"))e.addEventListener("change",()=>{clearDownloads();refreshConversion();});
 $("imagePaper").onchange=refreshConversion;
 $("editPreview").onclick=()=>void previewEdit();$("applyEdit").onclick=()=>void applyEdit();
-$("clearEdits").onclick=()=>edit(()=>model.clearEdits(new Set(editTargets().map(p=>p.id))));
+$("clearEdits").onclick=()=>{if(busy)return;const targets=editTargets().filter(p=>p.ops?.length);if(targets.length&&confirm("¿Restaurar todas las ediciones registradas de "+targets.length+" páginas, incluidas las anotaciones y los giros posteriores a una edición? Puedes deshacer esta acción."))edit(()=>model.clearEdits(new Set(targets.map(p=>p.id))));};
 $("editKind").onchange=$("editScope").onchange=()=>{invalidateVisuals();refreshEdit();};
 for(const el of $("editPanel").querySelectorAll("input,select"))if(!["editKind","editScope"].includes(el.id))el.addEventListener("input",refreshEdit);
 for(const handle of $("cropRect").querySelectorAll(".crop-handle")){
@@ -830,10 +849,10 @@ $("localFont").onchange=async e=>{
   try{if(file.size>20*1024*1024)throw Error("Fuente demasiado grande.");
     const bytes=new Uint8Array(await file.arrayBuffer()),info=inspectFont(bytes,window.fontkit,true);
     const entry={bytes,name:info.name};let saved=false;try{await storeFont(entry);saved=true;}catch{}
-    localFont={...entry,saved};clearDownloads();clearPrintPreview();status(saved?"Fuente guardada en este dispositivo.":"Fuente disponible solo durante esta sesión.");
+    localFont={...entry,saved};clearDownloads();clearVisual("numberVisual");$("numberVisual").hidden=true;clearPrintPreview();status(saved?"Fuente guardada en este dispositivo.":"Fuente disponible solo durante esta sesión.");
   }catch(e){status(e.message);}finally{setBusy(false);}
 };
-$("forgetFont").onclick=async()=>{if(busy)return;if(usesLocalAnnotationFont()){status("La fuente se usa en anotaciones o en su historial. Cierra los documentos antes de eliminarla.");return;}setBusy(true);try{await storeFont(null);localFont=null;clearDownloads();clearPrintPreview();status("Fuente eliminada.");}catch(e){status(e.message);}finally{setBusy(false);}};
+$("forgetFont").onclick=async()=>{if(busy)return;if(usesLocalAnnotationFont()){status("La fuente se usa en anotaciones o en su historial. Cierra los documentos antes de eliminarla.");return;}setBusy(true);try{await storeFont(null);localFont=null;clearDownloads();clearVisual("numberVisual");$("numberVisual").hidden=true;clearPrintPreview();status("Fuente eliminada.");}catch(e){status(e.message);}finally{setBusy(false);}};
 $("printPreview").onclick=()=>void previewPrint();$("printProof").onclick=()=>void specialPrint("proof");$("calibrate").onclick=()=>void specialPrint("calibration");
 $("printView").onchange=()=>{if(!busy&&printState){printState.view=$("printView").value;printState.index=0;void paintPrint();}};
 $("printPrev").onclick=()=>navigatePrint(printState.index-1);$("printNext").onclick=()=>navigatePrint(printState.index+1);$("printJump").onchange=()=>navigatePrint(Math.floor(Number($("printJump").value)||1)-1);
@@ -899,14 +918,40 @@ $("persistStorage").onclick=async()=>{
 };
 void storageState();
 if("serviceWorker"in navigator){
-  let reg,reload=false,updated=false,controlled=!!navigator.serviceWorker.controller;
+  let reg,reload=false,reloadTimer=null,updated=false,controlled=!!navigator.serviceWorker.controller;
   void checkOffline();
-  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reload){allowUnload=true;location.reload();return;}if(!controlled){controlled=true;void checkOffline();return;}void checkOffline();updated=true;$("update").textContent="Recargar";status("Nueva versión disponible.");});
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reload){clearTimeout(reloadTimer);allowUnload=true;location.reload();return;}if(!controlled){controlled=true;void checkOffline();return;}void checkOffline();updated=true;$("update").textContent="Recargar";status("Nueva versión disponible.");});
   navigator.serviceWorker.register("./sw.js",{scope:"./",updateViaCache:"none"}).then(r=>{reg=r;void checkOffline();}).catch(()=>{$("offlineStatus").textContent="No se pudo guardar la PWA sin conexión.";status("No se pudo activar el modo offline.");});
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkOffline();});
-  $("update").onclick=async()=>{if(busy)return;try{if(!reg)throw Error("Actualización no disponible.");if(!updated&&!reg.waiting)await reg.update();if(reg.installing)await new Promise(resolve=>{const w=reg.installing;const done=()=>{if(["installed","activated","redundant"].includes(w.state)){w.removeEventListener("statechange",done);resolve();}};w.addEventListener("statechange",done);done();});
-    if(updated||reg.waiting){if((sources.size||model.pages.length)&&!confirm("Actualizar cerrará los documentos abiertos. ¿Continuar?"))return;if(updated){allowUnload=true;location.reload();}else{reload=true;reg.waiting.postMessage("SKIP_WAITING");}}else status("No hay una actualización lista.");
-  }catch(e){status(e.message);}};
+  $("update").onclick=async()=>{
+    if(busy||updateInFlight||reload)return;
+    updateInFlight=true;$("update").disabled=true;
+    try{
+      if(!reg)throw Error("Actualización no disponible.");
+      if(!updated&&!reg.waiting)await reg.update();
+      if(reg.installing)await new Promise((resolve,reject)=>{
+        const w=reg.installing;
+        const timer=setTimeout(()=>{w.removeEventListener("statechange",done);reject(Error("La instalación sigue en curso. Puedes volver a comprobarla."));},120000);
+        function done(){if(["installed","activated","redundant"].includes(w.state)){clearTimeout(timer);w.removeEventListener("statechange",done);resolve();}}
+        w.addEventListener("statechange",done);done();
+      });
+      // A PDF operation may have started while downloading the update.
+      if(busy){status("Termina la operación actual antes de actualizar.");return;}
+      if(updated||reg.waiting){
+        if((sources.size||model.pages.length)&&!confirm("Actualizar cerrará los documentos abiertos. ¿Continuar?"))return;
+        // Freeze editing only after explicit confirmation; don't accept new
+        // changes between activation and reload.
+        if(updated){setBusy(true);allowUnload=true;location.reload();}
+        else{
+          const waiting=reg.waiting;if(!waiting){status("La actualización ha cambiado de estado. Comprueba de nuevo.");return;}
+          reload=true;setBusy(true);
+          reloadTimer=setTimeout(()=>{reload=false;setBusy(false);status("No se pudo completar la actualización. Vuelve a pulsar Actualizar.");},30000);
+          try{waiting.postMessage("SKIP_WAITING");}catch(e){clearTimeout(reloadTimer);reload=false;setBusy(false);throw e;}
+        }
+      }else status("No hay una actualización lista.");
+    }catch(e){status(e.message);}
+    finally{updateInFlight=false;$("update").disabled=busy||reload;}
+  };
 }else{$("update").hidden=true;$("offlineStatus").textContent="El navegador no admite instalación sin conexión.";} 
 annotationEditor=createAnnotationEditor({
   $,
