@@ -171,6 +171,23 @@ async function run(browserType,name){
     await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);
     assert.ok((await page.locator(".page-source").nth(1).innerText()).includes("editada"));await page.locator("#undo").click();
     assert.ok(!(await page.locator(".page-source").nth(1).innerText()).includes("editada"));
+    // Mixed imports: reject damaged/empty PDFs without disturbing earlier
+    // documents, and keep a valid source through undo/redo.
+    const bad={name:"dañado.pdf",mimeType:"application/pdf",buffer:Buffer.from("not a PDF")};
+    const empty=await PDFDocument.create();
+    const emptyFile={name:"vacío.pdf",mimeType:"application/pdf",buffer:Buffer.from(await empty.save({addDefaultPage:false}))};
+    await page.locator("#files").setInputFiles([bad,otherFile,emptyFile]);
+    await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===4);
+    assert.match(await page.locator("#status").innerText(),/dañado\.pdf/);assert.match(await page.locator("#status").innerText(),/vacío\.pdf/);
+    await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),3);assert.match(await page.locator("#counts").innerText(),/2 documento/);
+    await page.locator("#redo").click();assert.equal(await page.locator(".page-card").count(),4);
+    await page.locator("#undo").click();await page.locator("#all").click();await page.locator("#right").click();
+    assert.match(await page.locator("#counts").innerText(),/1 documento/);assert.ok(await page.locator("#redo").isDisabled());
+    await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),3);
+    await openFocused("ocr");
+    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();
+    assert.ok(await page.locator("#ocrRun").isDisabled());assert.match(await page.locator("#ocrAvailability").innerText(),/uno y tres/);
+    await page.locator('input[name="ocrLang"][value="spa"]').check();
     // Reset settings intentionally modified by this focused test before the
     // independent end-to-end suite. Closing documents does not reset tool UI.
     await openFocused("crop");await page.locator("#editScope").selectOption("all");await page.locator("#cropLeft").fill("0");
@@ -366,6 +383,12 @@ async function run(browserType,name){
     await page.locator('[data-mark="image"]').click();await page.locator("#markImage").setInputFiles(pngFile);
     await page.waitForFunction(()=>document.querySelector("#markImageName").textContent.includes("dibujo.png")&&!document.querySelector("#markImage").disabled);
     await dragMark([.6,.1],[.9,.35]);await markCount(4);
+    await page.locator("#markImage").setInputFiles({name:"incorrecta.png",mimeType:"image/png",buffer:Buffer.from("not an image")});
+    await page.waitForFunction(()=>!document.querySelector("#markImage").disabled&&document.querySelector("#markImageName").textContent==="Sin imagen seleccionada.");
+    await dragMark([.1,.7],[.3,.8]);assert.match(await page.locator("#annotationMessage").innerText(),/Selecciona una imagen/);
+    assert.equal(await page.locator("#annotationList .annotation-list-row").count(),4);
+    // The old image must remain available to undo/redo and in exported PDF.
+    await page.locator("#annotationUndo").click();await markCount(3);await page.locator("#annotationRedo").click();await markCount(4);
     await page.locator('[data-mark="ink"]').click();await dragMark([.12,.62],[.44,.70]);await markCount(5);
     await page.locator("#annotationUndo").click();await markCount(4);await page.locator("#annotationRedo").click();await markCount(5);
     await page.keyboard.press("Escape");assert.ok(!(await page.locator("#annotationPanel").evaluate(e=>e.classList.contains("annotation-expanded"))));

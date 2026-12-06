@@ -9,7 +9,7 @@ export function isImageFile(file){return /\.(?:png|jpe?g|webp)$/i.test(file.name
 function canvasFor(w,h,alpha=false){
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w*h>MAX_PIXELS||Math.max(w,h)>MAX_EDGE)throw Error("Imagen demasiado grande para el navegador.");
   const c=document.createElement("canvas");c.width=w;c.height=h;
-  const ctx=c.getContext("2d",{alpha,willReadFrequently:true});if(!ctx)throw Error("No se pudo crear el lienzo.");
+  const ctx=c.getContext("2d",{alpha,willReadFrequently:true});if(!ctx){disposeCanvas(c);throw Error("No se pudo crear el lienzo.");}
   if(!alpha){ctx.fillStyle="#ffffff";ctx.fillRect(0,0,w,h);}
   return {c,ctx};
 }
@@ -31,7 +31,7 @@ export async function imageToPDF(PDFLib,file,opts){
   const bytes=new Uint8Array(await file.arrayBuffer()),jpeg=isJpeg(bytes),png=isPng(bytes),webp=isWebp(bytes);
   if(!jpeg&&!png&&!webp)throw Error("Solo se admiten imágenes JPEG, PNG y WebP válidas.");
   const decoded=await decode(new Blob([bytes],{type:jpeg?"image/jpeg":png?"image/png":"image/webp"})),size=fitPixels(decoded.width,decoded.height);
-  const {c,ctx}=canvasFor(size.width,size.height),layout=imagePlacement(decoded.width,decoded.height,opts);
+  const layout=imagePlacement(decoded.width,decoded.height,opts),{c,ctx}=canvasFor(size.width,size.height);
   try{
     ctx.drawImage(decoded.image,0,0,c.width,c.height);
     const data=new Uint8Array(await(await canvasBlob(c,jpeg?"image/jpeg":"image/png",.95)).arrayBuffer());

@@ -111,3 +111,16 @@ test("workspace page limit is atomic across imports and duplication",()=>{
   w.insert([{source:"A",count:2000}]);assert.throws(()=>w.duplicate(),/Máximo/);assert.equal(w.pages.length,2000);
   assert.equal(w.past.length,1);w.undo();assert.equal(w.pages.length,0);
 });
+
+test("resource references include both history directions, but not abandoned branches",()=>{
+  const w=new Workspace(2);w.insert([{source:"A",count:1}]);const a=w.pages[0].id;
+  w.applyEdits([[a,{type:"annotation",kind:"image",asset:"i1"}]]);
+  w.insert([{source:"B",count:1}]);assert.deepEqual([...w.resourceUsage().sources].sort(),["A","B"]);
+  w.undo();assert.ok(w.resourceUsage().sources.has("B"));
+  w.select([a]);w.remove();assert.ok(!w.resourceUsage().sources.has("B"));
+  assert.ok(w.resourceUsage().images.has("i1"));
+  w.undo();assert.ok(w.resourceUsage().images.has("i1"));
+  w.clearAnnotations(a);assert.ok(w.resourceUsage().images.has("i1"));
+  w.rotate(90);w.rotate(90);
+  assert.ok(!w.resourceUsage().images.has("i1"));assert.deepEqual([...w.resourceUsage().sources],["A"]);
+});

@@ -15,7 +15,7 @@ let model=new Workspace(),sources=new Map(),sourceId=0,busy=false,offset=0,rende
 let localFont=null,pagella=null,audit=null,auditEpoch=0,auditQueue=Promise.resolve(),editPreviewPage=null,printState=null;
 let annotationEditor=null,annotationImages=new Map(),imageSerial=0;
 let ocrController=null,bookmarkId=null,bookmarkLoaded=null,metaSnapshot=null,protectController=null;
-let resultSelection=null,updateInFlight=false;
+let resultSelection=null,updateInFlight=false,cleanupQueue=Promise.resolve();
 const qpdfAvailable=document.documentElement.dataset.qpdf==="12.4.3";
 const PROFILE_KEY="libellus-studio:v1:printer-profiles";
 const PROFILE_FIELDS=["paper","margin","gutter","marks","printManual","printReverse","printCreep"];
@@ -286,7 +286,7 @@ async function paintPrint(){
       $("printNote").textContent=s.view==="scheme"?"Numeración lógica; el guion representa un blanco añadido.":"Vista del PDF de impresión; los números de abajo identifican páginas originales.";
     }
     if(s.opts.manual&&s.opts.mode==="booklet")$("printNote").textContent+=" En doble cara manual, comprueba la reinserción del papel.";
-  }catch(e){status("No se pudo mostrar la vista previa: "+e.message);}
+  }catch(e){clearVisual("printVisual");$("printNote").textContent="No se pudo mostrar esta cara: "+e.message;status("No se pudo mostrar la vista previa: "+e.message);}
   finally{setBusy(false);}
 }
 async function previewPrint(){
@@ -475,7 +475,8 @@ function resetMetadata(){
   metaSnapshot=null;$("metaSource").value="";
 }
 function refreshMetadata(){
-  const control=$("metaSource"),value=control.value,opts=[new Option("Elegir documento",""),...[...sources].map(([id,s])=>new Option(s.name,id))];
+  const control=$("metaSource"),value=control.value,names=new Map();for(const s of sources.values())names.set(s.name,(names.get(s.name)||0)+1);
+  const opts=[new Option("Elegir documento",""),...[...sources].map(([id,s])=>new Option(s.name+(names.get(s.name)>1?" · documento "+id.slice(1):""),id))];
   if(opts.length!==control.options.length||opts.some((o,i)=>o.value!==control.options[i]?.value)){control.replaceChildren(...opts);if(sources.has(value))control.value=value;}
   if(metaSnapshot?.id!==control.value)metaSnapshot=null;
   const root=$("metaOriginal");root.replaceChildren();
@@ -517,6 +518,8 @@ function refreshOCR(){
   const running=!!ocrController,n=$("ocrScope").value==="selection"?model.selected.size:model.pages.length,k=document.querySelectorAll('input[name="ocrLang"]:checked').length;
   for(const el of $("ocrPanel").querySelectorAll("select,input"))el.disabled=busy;
   $("ocrRun").disabled=busy||!n||n>100||k<1||k>3;$("ocrCancel").disabled=!running||ocrController.signal.aborted;
+  $("ocrAvailability").textContent=running?"":!n?"Añade o selecciona las páginas que quieres reconocer.":n>100?"Selecciona como máximo 100 páginas.":k<1||k>3?"Elige entre uno y tres idiomas.":"";
+  $("ocrAvailability").hidden=!$("ocrAvailability").textContent;
 }
 async function runOCR(){
   if(busy)return;
@@ -527,7 +530,7 @@ async function runOCR(){
   const result=$("ocrResult"),bar=$("ocrProgress"),signal=ocrController.signal;
   bar.hidden=false;bar.value=0;result.textContent="Preparando páginas…";
   try{
-    const doc=await composed(pages,false),module=await import("./ocr.mjs");
+    const doc=await composed(pages,false);if(signal.aborted)throw Error("OCR cancelado.");const module=await import("./ocr.mjs");if(signal.aborted)throw Error("OCR cancelado.");
     const report=await module.recognizeDocument(window.PDFLib,doc,{languages,dpi:Number($("ocrDpi").value),skipText,searchable,psm:$("ocrPsm").value,signal,progress:p=>{if(signal.aborted)return;result.textContent=p.status+" · página "+p.page+"/"+p.total;bar.value=Math.min(.99,(p.page-1+Math.max(0,Math.min(1,p.fraction)))/p.total);}});
     if(signal.aborted)throw Error("OCR cancelado.");
     let output=null;if(searchable)output=await metadataForExport(doc).save();
@@ -592,7 +595,22 @@ function refresh(){
   for(const card of $("pages").querySelectorAll(".page-card")){const chosen=model.selected.has(card.dataset.id);card.classList.toggle("selected",chosen);card.querySelector("input").checked=chosen;card.querySelector("input").disabled=busy;card.querySelector(".handle").disabled=busy;card.querySelector(".thumbnail").disabled=busy;}
   syncWorkspaceLayout();
 }
-function afterChange(changed,focus=false){if(!changed){refresh();return;}clearDownloads();invalidateVisuals();$("frontCount").value="";if(focus&&model.selected.size){const i=model.pages.findIndex(p=>model.selected.has(p.id));if(i>=0)offset=Math.floor(i/WINDOW)*WINDOW;}paintPages();scheduleAudit();}
+function pruneResources(){
+  const usage=model.resourceUsage(),retired=[];
+  for(const [id,source] of sources)if(!usage.sources.has(id)){sources.delete(id);retired.push(source);}
+  const draft=annotationEditor?.assetId();
+  for(const id of annotationImages.keys())if(id!==draft&&!usage.images.has(id))annotationImages.delete(id);
+  if(retired.length){
+    // Cancelled render/audit jobs may still hold a PDF.js document. Destroy
+    // it after those jobs have finished, not while their canvas is active.
+    const queued=[renderQueue.catch(()=>{}),auditQueue.catch(()=>{})];
+    cleanupQueue=cleanupQueue.catch(()=>{}).then(async()=>{
+      await Promise.all(queued);
+      for(const s of retired)if(s.render){try{await (await s.render).destroy();}catch{}}
+    });
+  }
+}
+function afterChange(changed,focus=false){if(!changed){refresh();return;}clearDownloads();invalidateVisuals();pruneResources();$("frontCount").value="";if(focus&&model.selected.size){const i=model.pages.findIndex(p=>model.selected.has(p.id));if(i>=0)offset=Math.floor(i/WINDOW)*WINDOW;}paintPages();scheduleAudit();}
 function choose(id){if(busy)return;model.toggle(id);refresh();}
 function sourceName(p){return p.source===null?"Página en blanco":sources.get(p.source)?.name+" · p. "+(p.index+1);}
 function dimensions(p){const g=p.source===null?{width:p.width,height:p.height}:geometry(sources.get(p.source).doc.getPage(p.index)),base=p.turn%180?[g.height,g.width]:[g.width,g.height];return editedDimensions(...base,p.ops); }
@@ -656,7 +674,11 @@ async function add(files){
           if(r.limited)limited++;source=new File([r.bytes],file.name+".pdf",{type:"application/pdf"});
         }
         if(source.size>maxFile||totalBytes+source.size>maxTotal)throw Error("El documento convertido supera el límite de importación.");
-        let doc;try{doc=await window.PDFLib.PDFDocument.load(await source.arrayBuffer());}catch(e){if(/encrypted/i.test(String(e.message)))throw Error("PDF cifrado: abre una copia autorizada sin contraseña antes de importarla.");throw e;}
+        let doc;try{
+          // Avoid silently discarding malformed objects or changing Info
+          // while reading an original. A rejected file does not enter history.
+          doc=await window.PDFLib.PDFDocument.load(await source.arrayBuffer(),{throwOnInvalidObject:true,updateMetadata:false});
+        }catch(e){if(/encrypted/i.test(String(e.message)))throw Error("PDF cifrado: abre una copia autorizada sin contraseña antes de importarla.");throw Error("PDF ilegible o con estructura dañada: "+e.message);}
         if(!doc.getPageCount())throw Error("PDF vacío.");
         if(model.pages.length+pending+doc.getPageCount()>MAX_WORKSPACE_PAGES)throw Error("Máximo "+MAX_WORKSPACE_PAGES+" páginas abiertas.");
         // Reject malformed page geometry at import, not after changing the workspace.
@@ -667,11 +689,11 @@ async function add(files){
     if(added.length)afterChange(model.insert(added,$("insertAfter").checked),true);
     status((added.length?added.length+" documentos o imágenes añadidos. ":"")+(limited?limited+" imágenes reducidas para limitar memoria. ":"")+errors.join(" · "));
   }finally{setBusy(false);}
-  if(added.length&&$("annotationPanel").open)void annotationEditor?.openSelected();
+  if(added.length&&$("annotationPanel").open&&!$("workspace").hidden&&!$("annotationPanel").classList.contains("inactive-tool"))void annotationEditor?.openSelected();
 }
 async function reset(){
   if(busy)return;if((sources.size||model.pages.length||model.past.length||model.future.length)&&!confirm("¿Cerrar todos los documentos y descartar el historial?"))return;
-  setBusy(true);++renderEpoch;++auditEpoch;invalidateVisuals();disposeCards();await Promise.all([renderQueue.catch(()=>{}),auditQueue.catch(()=>{})]);
+  setBusy(true);++renderEpoch;++auditEpoch;invalidateVisuals();disposeCards();await Promise.all([renderQueue.catch(()=>{}),auditQueue.catch(()=>{}),cleanupQueue.catch(()=>{})]);
   for(const s of sources.values())if(s.render){try{await (await s.render).destroy();}catch{}}
   annotationEditor?.reset();annotationImages=new Map();sources=new Map();model=new Workspace();offset=0;audit=null;bookmarkId=null;bookmarkLoaded=null;resetMetadata();clearPasswords();$("ocrResult").textContent="";$("ocrProgress").hidden=true;$("numberPages").checked=false;$("frontCount").value="";$("splitIntervals").value="";clearDownloads();status("Espacio de trabajo vacío.");setBusy(false);paintPages();
 }
@@ -750,7 +772,7 @@ function syncWorkspaceLayout(resetPanels=false){
 }
 function openTool(tool){
   if(busy||!Object.hasOwn(TOOLS,tool)||tool==="protect"&&!qpdfAvailable)return;
-  clearPasswords();annotationEditor?.exitExpanded();
+  clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);
   // Result links belong to the tool that generated them. In particular, never
   // present a previous plaintext export as the result of the protection tool.
   if(activeTool!==tool){clearDownloads();status("");}
@@ -779,8 +801,8 @@ async function exportFiles(kind){
   }catch(e){status((urls.length?"Exportación parcial: ":"No se pudo exportar: ")+e.message);}finally{setBusy(false);}
 }
 for(const button of document.querySelectorAll("[data-tool]"))button.onclick=()=>openTool(button.dataset.tool);
-$("homeButton").onclick=()=>{if(busy)return;clearPasswords();annotationEditor?.exitExpanded();$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
-$("layoutToggle").onclick=()=>{if(busy)return;combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
+$("homeButton").onclick=()=>{if(busy)return;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
+$("layoutToggle").onclick=()=>{if(busy)return;annotationEditor?.exitExpanded();setPrintExpanded(false);combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
 $("goOrganizer").onclick=()=>openTool("organize");
 $("goNumber").onclick=()=>openTool("number");$("goMetadata").onclick=()=>openTool("metadata");
 for(const id of Object.values(scopedControls))$(id).addEventListener("change",()=>{if($(id).value==="selection")$("pageSelectionPanel").open=true;});
@@ -965,6 +987,7 @@ annotationEditor=createAnnotationEditor({
   status,
   element,
   hasLocalFont:()=>!!localFont,
+  releaseUnusedImages:pruneResources,
   async importImage(file){
     const c=await conversion(),asset=await c.loadOverlayImage(file);
     const total=[...annotationImages.values()].reduce((sum,a)=>sum+a.bytes.length,0);
