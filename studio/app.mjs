@@ -714,7 +714,7 @@ function syncWorkspaceLayout(resetPanels=false){
     $("imageImportPanel").open=activeTool==="imagepdf";
   }
   $("pageSelectionPanel").hidden=$("editor").hidden;
-  $("pageSelectionSummary").textContent=(organizing?"2. Organizar páginas":"Ver y seleccionar páginas")+" · "+model.pages.length+" páginas · "+model.selected.size+" seleccionadas";
+  $("pageSelectionSummary").textContent=(organizing?"Organizar páginas":"Ver y seleccionar páginas")+" · "+model.pages.length+" páginas · "+model.selected.size+" seleccionadas";
   $("workspaceHistory").hidden=(!model.past.length&&!model.future.length)||!combined&&activeTool==="annotate";
   const scope=scopedControls[t.panel];if(resetPanels&&!combined&&scope&&$(scope).value==="selection")$("pageSelectionPanel").open=true;
   const normal=combined||!t.direct,numberApplies=normal||["split","booklet","protect","pdfimages","compress","grayscale","extracttext","extractimages"].includes(activeTool),

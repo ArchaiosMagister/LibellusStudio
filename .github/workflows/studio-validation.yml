@@ -54,6 +54,12 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:studio:browser
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-ui-review
+          path: .qa-studio/ui/
+          include-hidden-files: true
+      - uses: actions/upload-artifact@v4
         with:
           name: libellus-studio-preview
           path: dist-studio/

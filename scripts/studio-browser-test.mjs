@@ -32,6 +32,24 @@ async function run(browserType,name){
       await page.waitForFunction(t=>document.querySelector("#workspace").dataset.activeTool===t&&!document.querySelector("#layoutToggle").disabled,tool);
     };
     const visiblePanels=async()=>page.locator("#toolSettings > .tool-panel:visible").evaluateAll(els=>els.map(e=>e.id));
+    await mkdir(".qa-studio/ui",{recursive:true});
+    const captureOptions=async(label)=>page.screenshot({path:".qa-studio/ui/"+name+"-"+label+".png",fullPage:true,animations:"disabled"});
+    const checkOptions=async(label)=>{
+      const result=await page.evaluate(()=>{
+        const workspace=document.querySelector("#workspace"),boundary=workspace.getBoundingClientRect(),problems=[];
+        const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden";
+        for(const e of workspace.querySelectorAll(".fields>label,.stack-label,.checks>label.check,.option-group,.action-row")){
+          if(!visible(e))continue;
+          const r=e.getBoundingClientRect();
+          if(r.left<boundary.left-2||r.right>boundary.right+2||e.scrollWidth>e.clientWidth+3)problems.push((e.id||e.textContent.trim().slice(0,44))+" overflow");
+        }
+        for(const e of workspace.querySelectorAll(".fields select,.fields input:not([type=checkbox]),.action-row>button,.checks>label.check")){
+          if(visible(e)&&e.getBoundingClientRect().height<40)problems.push((e.id||e.textContent.trim().slice(0,44))+" too small");
+        }
+        return {problems,width:document.documentElement.scrollWidth,inner:innerWidth};
+      });
+      assert.deepEqual(result.problems,[],label+" option layout");assert.ok(result.width<=result.inner+2,label+" page overflow");
+    };
     const focusedTools={
       organize:null,extract:null,split:"splitPanel",interleave:"interleavePanel",booklet:"bookletPanel",
       crop:"editPanel",resize:"editPanel",watermark:"editPanel",number:"numberPanel",annotate:"annotationPanel",
@@ -50,14 +68,24 @@ async function run(browserType,name){
       if(["crop","resize","watermark"].includes(tool))assert.ok(await page.locator("#editKind").isHidden());
       if(panel==="conversionPanel")assert.ok(await page.locator("#convertKind").isHidden());
       await page.setViewportSize({width:320,height:780});
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),tool+" overflows mobile");
+      await checkOptions(tool+" mobile");
       await page.setViewportSize({width:820,height:1180});
+      await checkOptions(tool+" tablet");
     }
     await openFocused("compress");
     await page.locator("#files").setInputFiles(file);
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===3);
     assert.ok(!(await page.locator("#pageSelectionPanel").evaluate(e=>e.open)));
     assert.ok(await page.locator("#pages").isHidden());assert.ok(await page.locator("#convertRun").isVisible());
+    assert.equal(await page.locator("#compressionFields").evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(0, 0, 0)");
+    assert.equal(await page.locator("#compressionMode").evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(0, 0, 0)");
+    assert.equal(await page.locator("#compressionMode").evaluate(e=>getComputedStyle(e).appearance),"none");
+    await captureOptions("compress-dark-tablet");
+    await page.locator("#theme").click();assert.equal(await page.locator("html").getAttribute("data-theme"),"light");
+    assert.notEqual(await page.locator("#compressionFields").evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(0, 0, 0)");
+    await captureOptions("compress-light-tablet");
+    await page.setViewportSize({width:320,height:780});await checkOptions("compress light mobile");await captureOptions("compress-light-phone");
+    await page.setViewportSize({width:820,height:1180});await page.locator("#theme").click();assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
     await page.locator("#convertScope").selectOption("selection");
     assert.ok(await page.locator("#pageSelectionPanel").evaluate(e=>e.open));assert.ok(await page.locator("#organizerActions").isHidden());
     await page.locator("#none").click();await page.locator(".page-card input").nth(1).check();
@@ -72,6 +100,7 @@ async function run(browserType,name){
     assert.equal((await readFocused()).getPageCount(),1);
     await openFocused("crop");
     assert.ok(await page.locator("#cropOptions").isVisible());assert.ok(await page.locator("#resizeOptions").isHidden());assert.ok(await page.locator("#watermarkOptions").isHidden());
+    await captureOptions("crop-dark-tablet");
     await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#applyEdit").click();
     await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled&&document.querySelectorAll(".page-source")[1].textContent.includes("editada"));
     await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
@@ -82,7 +111,15 @@ async function run(browserType,name){
     await page.locator("#printInput").selectOption("single");assert.ok(await page.locator("#printCutRow").isHidden());
     await page.locator("#printMode").selectOption("split");assert.ok(await page.locator("#printInputRow").isHidden());assert.ok(await page.locator("#printCutRow").isVisible());
     await page.locator("#printMode").selectOption("booklet");
-    await page.locator("#printAdvanced > summary").click();await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
+    await page.locator("#printAdvanced > summary").click();await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
+    const checkStyle=await page.locator("#printManualRow").evaluate(e=>({border:getComputedStyle(e).borderColor,accent:getComputedStyle(e.querySelector("input")).accentColor,background:getComputedStyle(e).backgroundColor}));
+    assert.equal(checkStyle.border,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
+    await captureOptions("booklet-advanced-dark-tablet");
+    await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
+    await openFocused("ocr");await checkOptions("OCR tablet");
+    await page.locator("#theme").click();await captureOptions("ocr-light-tablet");
+    await page.setViewportSize({width:320,height:780});await checkOptions("OCR light mobile");await captureOptions("ocr-light-phone");
+    await page.setViewportSize({width:820,height:1180});await page.locator("#theme").click();
     await openFocused("metadata");await page.locator("#metaMode").selectOption("strip");assert.match(await page.locator("#exportSettingsText").innerText(),/Metadatos: eliminar/);
     await openFocused("number");assert.ok(await page.locator("#exportAll").isDisabled());await page.locator("#numberPages").check();assert.match(await page.locator("#exportSettingsText").innerText(),/Numeración activada/);assert.ok(!(await page.locator("#exportAll").isDisabled()));await page.locator("#numberPages").uncheck();
     await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);

@@ -22,3 +22,249 @@
 .workspace-head{align-items:flex-start;margin-bottom:12px}.workspace-heading{flex:1;min-width:220px}.workspace-hint{margin:4px 0 7px;color:var(--fg);font-size:.92rem;max-width:65ch}.workspace-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.workspace-actions button{font-size:.83rem}#layoutToggle[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.step-heading{font-size:1rem;margin:0 0 8px}.import-panel:has(#sourceDetails:not([hidden])) .drop{padding:10px}.import-panel #dropHint{font-size:.78rem}#pageSelectionPanel>summary{color:var(--fg)}#pageSelectionPanel .commands{padding:6px 0 0}#pageSelectionPanel .commands h4{font-size:.82rem;margin:12px 0 6px;color:var(--muted);font-weight:600}#pageSelectionPanel .commands .toolbar+.toolbar{border-top:0;padding-top:0;margin-top:8px}#pageSelectionPanel .commands details{margin-top:7px}#pageSelectionPanel .commands details>summary,#printAdvanced>summary,#ocrAdvanced>summary{font-size:.84rem;color:var(--muted);font-weight:600}#pageSelectionPanel .view-tools{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}.history-bar{padding:3px 0;justify-content:flex-start}.history-bar>span{font-size:.82rem;color:var(--muted)}.tool-panel.inactive-tool{display:none!important}.tool-panel.current-tool>summary{font-size:1.04rem}#workspace[data-layout=focused] .operation-choice{display:none}#workspace[data-layout=focused] .tool-panel.current-tool .fields{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}#workspace[data-layout=focused]:not([data-active-tool=organize]):not([data-active-tool=imagepdf]) .handle{display:none}#goOrganizer{font-size:.84rem;margin-top:8px}.export-settings{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}.export-settings button{font-size:.78rem;min-height:36px;padding:5px 9px}.export-settings>span{flex:1;min-width:170px}.output-panel #exportHelp{font-size:.84rem;color:var(--muted);margin:8px 0}.output-panel #resultArea{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}.output-panel #resultArea h3{margin:0 0 5px}#normalExport[hidden]+.export-settings{border-top:0;margin-top:0;padding-top:0}#printAdvanced,#ocrAdvanced{border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin:12px 0}#printAdvanced .printer-profiles{margin-top:6px}#ocrPanel h4{font-size:.88rem;margin:12px 0 4px}#toolSettings .panel{margin:12px 0}#openWorkspaceNote{margin:12px 0}#workspace[data-layout=focused] #toolSettings{max-width:100%}#workspace[data-layout=focused] .annotation-tools{gap:6px}#workspace[data-layout=focused] #numberAudit{margin-bottom:10px}#workspace[data-layout=focused] .primary{min-height:44px}
 @media(min-width:900px){#workspace[data-layout=focused]:not([data-active-tool=organize]):not([data-active-tool=imagepdf]) #toolSettings>.panel:not(#annotationPanel){max-width:850px}#workspace[data-layout=focused]:not([data-active-tool=organize]):not([data-active-tool=imagepdf]) #outputArea{max-width:850px}}
 @media(max-width:480px){.workspace-heading{min-width:0;flex-basis:100%}.workspace-actions{width:100%;justify-content:space-between}.workspace-actions button{font-size:.8rem}.workspace-hint{font-size:.85rem}#pageSelectionPanel .selection-main{gap:6px}#pageSelectionPanel .selection-main .range{flex:1}#pageSelectionPanel .selection-main .range input{width:100%}.export-settings>span{flex-basis:100%}.tool-panel .toolbar .primary{flex:1}.history-bar>span{flex-basis:100%}}
+
+
+/* Final visual system — native controls, responsive option groups, OLED surfaces. */
+#workspace {
+  --option-surface: #f7f8f6;
+  --option-selected: var(--soft);
+  --field-label: #303d35;
+  --control-line: #b7c3ba;
+  --hover-surface: #f1f3ef;
+}
+html[data-theme=dark] #workspace {
+  --option-surface: #000;
+  --option-selected: #000;
+  --field-label: #dedede;
+  --control-line: #666;
+  --hover-surface: #000;
+}
+#workspace .workspace-head {gap:14px;margin-bottom:16px}
+#workspace .workspace-heading h2 {font-size:clamp(1.35rem,2.4vw,1.7rem);font-weight:700;letter-spacing:-.025em}
+#workspace .workspace-hint {font-size:.88rem;line-height:1.45;margin:6px 0}
+#workspace #counts {font-variant-numeric:tabular-nums;font-weight:600}
+#workspace .panel {border-radius:14px;padding:18px;margin-block:12px;min-width:0}
+#workspace .step-heading,#workspace #saveHeading,#workspace #resultArea h3 {
+  font-size:1.02rem;letter-spacing:-.015em;font-weight:700;
+}
+#workspace .tool-panel>summary,#workspace #pageSelectionPanel>summary {
+  color:var(--fg);font-size:1.05rem;font-weight:700;letter-spacing:-.015em;
+  padding:0;min-height:28px;
+}
+#workspace .tool-panel[open]>summary,#workspace #pageSelectionPanel[open]>summary {
+  padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)
+}
+#workspace summary {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;
+  list-style:none;overflow-wrap:anywhere;line-height:1.4
+}
+#workspace summary::-webkit-details-marker {display:none}
+#workspace summary::after {
+  content:"";display:block;width:8px;height:8px;flex:0 0 8px;
+  border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;
+  transform:rotate(45deg);margin:0 3px 4px 0;color:var(--muted)
+}
+#workspace details[open]>summary::after {transform:rotate(225deg);margin:4px 3px 0 0}
+#workspace summary:focus-visible {border-radius:4px}
+#workspace .fields,
+#workspace[data-layout=focused] .tool-panel.current-tool .fields {
+  grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px 14px;
+  align-items:stretch;margin:10px 0 14px;min-width:0
+}
+#workspace .fields>label:not(.check),#workspace .stack-label {
+  display:flex;flex-direction:column;justify-content:space-between;gap:6px;
+  color:var(--field-label);font-size:.84rem;font-weight:600;line-height:1.35;min-width:0;
+  overflow-wrap:anywhere
+}
+#workspace .fields>label:not(.check)>:is(input,select,textarea),
+#workspace .stack-label>:is(input,select,textarea) {
+  width:100%;max-width:100%;min-width:0;font-weight:400;
+}
+#workspace :is(button,input,select,textarea) {border-radius:9px}
+#workspace :is(select,input:not([type=checkbox]):not([type=color]):not([type=file]),textarea) {
+  background:var(--surface);border-color:var(--control-line);min-height:44px;
+  color:var(--fg);font-size:.93rem;line-height:1.35;padding:9px 11px
+}
+#workspace select {
+  appearance:none;-webkit-appearance:none;padding-right:32px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),
+    linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;text-overflow:ellipsis
+}
+#workspace input[type=number] {font-variant-numeric:tabular-nums}
+#workspace input::placeholder,#workspace textarea::placeholder {color:var(--muted);opacity:.85}
+#workspace .fields input[type=color] {height:44px;width:100%;padding:5px;max-width:100%;border-color:var(--control-line)}
+#workspace .stack-label input[type=file] {font-weight:400;min-height:44px;padding:6px;max-width:100%;font-size:.83rem;border-color:var(--control-line)}
+#workspace input[type=file]::file-selector-button {
+  font:inherit;font-weight:600;padding:7px 9px;margin-right:8px;border:0;border-radius:6px;
+  background:var(--option-surface);color:var(--fg);cursor:pointer
+}
+#workspace input[type=file]::-webkit-file-upload-button {
+  font:inherit;font-weight:600;padding:7px 9px;margin-right:8px;border:0;border-radius:6px;
+  background:var(--option-surface);color:var(--fg);cursor:pointer
+}
+#workspace :is(input,select,textarea):disabled:not([type=checkbox]) {opacity:.62;cursor:default}
+#workspace :is(input,select,textarea):focus-visible {
+  outline:2px solid var(--accent);outline-offset:2px;border-color:var(--accent)
+}
+#workspace .fields>label:focus-within,#workspace .stack-label:focus-within {color:var(--accent)}
+#workspace .option-group {
+  border:1px solid var(--line);border-radius:11px;background:var(--option-surface);
+  padding:12px;margin:12px 0;min-width:0
+}
+#workspace .option-group.fields {padding:12px;margin:12px 0}
+#workspace .option-group>.fields {margin:8px 0 2px}
+#workspace .option-group>.stack-label:first-of-type {margin-top:8px}
+#workspace .option-heading {
+  grid-column:1/-1;font-size:.81rem;font-weight:700;color:var(--field-label);
+  letter-spacing:.005em;line-height:1.35;margin:0 0 2px
+}
+#workspace .option-group>.muted:last-child {margin:9px 0 0}
+#workspace #cropOptions .crop-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+#workspace #watermarkOptions .fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+#workspace #metaEditFields {grid-template-columns:repeat(2,minmax(0,1fr))}
+#workspace #annotationOptions .annotation-fields {grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr))}
+#workspace .checks {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:8px;
+  margin:12px 0;align-items:stretch
+}
+#workspace label.check,#workspace #conversionPanel label.check,#workspace #annotationOptions label.check {
+  display:flex;align-items:center;justify-content:flex-start;gap:9px;min-height:44px;
+  padding:9px 11px;background:var(--surface);border:1px solid var(--line);border-radius:9px;
+  color:var(--fg);font-size:.84rem;font-weight:500;line-height:1.35;cursor:pointer;min-width:0
+}
+#workspace label.check:has(input:checked) {
+  border-color:var(--accent);background:var(--option-selected)
+}
+#workspace label.check:has(input:disabled) {color:var(--muted);cursor:default}
+#workspace label.check:has(input:focus-visible) {outline:2px solid var(--accent);outline-offset:2px}
+#workspace label.check input[type=checkbox] {width:19px;height:19px;margin:0;flex-shrink:0;accent-color:var(--accent)}
+#workspace .ocr-languages {grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px}
+#workspace .ocr-languages .check {padding:10px;min-height:46px}
+#workspace .ocr-skip {margin:12px 0}
+#workspace #ocrPanel h4:not(.option-heading) {color:var(--field-label);font-weight:700}
+#workspace .option-note {
+  background:var(--option-surface);border-left:3px solid var(--accent);
+  border-radius:0 7px 7px 0;padding:9px 11px;margin:12px 0;
+  font-size:.84rem;line-height:1.5;color:var(--fg);overflow-wrap:anywhere
+}
+#workspace .option-note:empty {display:none}
+#workspace :is(#printAdvanced,#ocrAdvanced,#imageImportPanel,#selectionAdvanced,#organizerAdvanced,#annotationListPanel,.printer-profiles) {
+  border:1px solid var(--line);border-radius:10px;background:var(--option-surface);
+  padding:5px 12px;margin:12px 0;min-width:0
+}
+#workspace :is(#printAdvanced,#ocrAdvanced,#imageImportPanel,#selectionAdvanced,#organizerAdvanced,#annotationListPanel,.printer-profiles)>summary {
+  font-size:.84rem;color:var(--fg);font-weight:600;min-height:42px;padding:8px 0
+}
+#workspace :is(#printAdvanced,#ocrAdvanced,#imageImportPanel,#selectionAdvanced,#organizerAdvanced,#annotationListPanel,.printer-profiles)[open]>summary {
+  border-bottom:1px solid var(--line);margin-bottom:8px
+}
+#workspace .toolbar {gap:8px}
+#workspace .toolbar button {font-size:.84rem;line-height:1.3}
+#workspace .action-row {
+  border-top:1px solid var(--line);padding-top:14px;margin:14px 0 2px;
+  gap:8px;align-items:stretch;min-width:0
+}
+#workspace .action-row>button {min-height:46px;padding:10px 15px;overflow-wrap:anywhere}
+#workspace .action-row>.primary {font-size:.91rem;flex:1 1 190px;max-width:340px}
+#workspace .action-row>.quiet-action {color:var(--muted);font-weight:500}
+#workspace .action-row>.primary:only-child {flex:0 1 auto;min-width:min(210px,100%)}
+#workspace #normalExport .action-row {padding-top:3px;margin-top:8px;border-top:0}
+#workspace button:not(:disabled):active {transform:translateY(1px)}
+#workspace :is(#delete,#bookmarkRemove,#clearEdits,#annotationClear,#reset,#profileDelete,#forgetFont) {border-style:solid}
+#workspace #delete:not(:disabled),#workspace #bookmarkRemove:not(:disabled),#workspace #annotationClear:not(:disabled) {color:var(--fg)}
+#workspace .annotation-tools {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(106px,100%),1fr));
+  gap:7px;margin:14px 0
+}
+#workspace .annotation-tools button {
+  justify-content:center;min-height:46px;padding:8px 6px;gap:5px;min-width:0;
+  color:var(--fg);font-size:.81rem;line-height:1.25
+}
+#workspace .annotation-tools button[aria-pressed=true] {
+  background:var(--option-selected);border-color:var(--accent);color:var(--accent);
+  box-shadow:inset 0 0 0 1px var(--accent);font-weight:650
+}
+#workspace .annotation-tools button svg {flex:0 0 18px}
+#workspace :is(.annotation-nav,.annotation-history,.print-nav) {
+  padding:9px 0;border-bottom:1px solid var(--line);gap:7px
+}
+#workspace .print-nav #printJump,#workspace .annotation-nav #annotationPage {text-align:center}
+#workspace .export-settings {gap:8px;margin-top:14px;padding-top:12px}
+#workspace .export-settings>span {font-size:.8rem;line-height:1.45}
+#workspace #resultArea {padding-top:14px;margin-top:14px}
+#workspace #resultPlaceholder {margin:6px 0;font-size:.84rem}
+#workspace #downloads {display:grid;gap:8px;margin-top:10px}
+#workspace #downloads:empty {margin-top:0}
+#workspace .download {
+  background:var(--option-surface);border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;gap:10px
+}
+#workspace .download a[download] {font-size:.9rem;font-weight:650;line-height:1.4;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px}
+#workspace .download a:not([download]) {
+  flex:0 0 auto;min-height:36px;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--surface);border-radius:7px;padding:6px 11px;
+  font-size:.82rem;text-decoration:none;font-weight:550
+}
+#workspace .history-bar {border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface)}
+#workspace .history-bar>span {margin-right:auto}
+#workspace .import-panel .drop {border-radius:11px;padding:16px}
+#workspace .import-panel:has(#sourceDetails:not([hidden])) .drop {padding:12px}
+#workspace .import-panel #dropTitle {font-size:.95rem;font-weight:650}
+#workspace .import-panel>.check {margin-top:10px}
+#workspace #sources .source {padding:8px 0;font-size:.85rem}
+#workspace #bookmarkList .bookmark-row {padding:4px 0}
+#workspace #metaOriginal:not(:empty) {border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--option-surface)}
+#workspace #metaOriginal dd {font-size:.84rem}
+#workspace .panel .muted {line-height:1.48}
+#status:empty {display:none}
+#status:not(:empty) {
+  padding:10px 12px;border:1px solid var(--line);border-radius:9px;
+  background:var(--surface);font-size:.85rem
+}
+@media(min-width:900px) {
+  #workspace[data-layout=focused]:not([data-active-tool=organize]):not([data-active-tool=imagepdf]):not([data-active-tool=annotate]) {
+    max-width:860px;margin-inline:auto
+  }
+  #workspace[data-layout=focused] #toolSettings>.panel,#workspace[data-layout=focused] #outputArea {max-width:none}
+}
+@media(min-width:680px) {
+  #workspace #cropOptions .crop-fields,#workspace #watermarkOptions .fields {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:600px) {
+  #workspace .panel {padding:13px;border-radius:12px}
+  #workspace .option-group,#workspace .option-group.fields {padding:10px}
+  #workspace .fields,#workspace[data-layout=focused] .tool-panel.current-tool .fields {gap:10px}
+  #workspace .fields>label:not(.check),#workspace .stack-label {font-size:.83rem}
+  #workspace :is(input:not([type=checkbox]):not([type=color]):not([type=file]),select,textarea) {font-size:16px}
+  #workspace #metaEditFields {grid-template-columns:1fr}
+  #workspace .annotation-tools {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #workspace .annotation-tools button {flex-direction:column;min-height:56px;font-size:.78rem}
+  #workspace .action-row {gap:7px}
+  #workspace .action-row>button {flex:1 1 auto;min-width:0;max-width:none}
+  #workspace .action-row>.primary {flex:1 1 100%;max-width:none;min-width:0}
+  #workspace .ocr-languages {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #workspace .ocr-languages .check {padding:8px;overflow-wrap:anywhere;font-size:.8rem}
+  #workspace .workspace-actions {gap:8px}
+  #workspace .workspace-actions>button {flex:1 1 auto}
+}
+@media(any-hover:hover) {
+  #workspace button:not(:disabled):not(.primary):hover,#workspace label.check:not(:has(input:disabled)):hover {
+    border-color:var(--accent);background:var(--hover-surface)
+  }
+  #workspace label.check:has(input:checked):hover,#workspace .annotation-tools button[aria-pressed=true]:hover {background:var(--option-selected)}
+  #workspace select:not(:disabled):hover,#workspace input:not(:disabled):not([type=checkbox]):not([type=file]):hover {border-color:var(--accent)}
+  #workspace .download a:hover {color:var(--accent);border-color:var(--accent)}
+}
+@media(prefers-reduced-motion:reduce) {
+  #workspace button:not(:disabled):active {transform:none}
+}
+/* A full-screen editor must retain its safe-area padding after panel polish. */
+#workspace .annotation-expanded {
+  padding:calc(24px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));
+  border-radius:0;margin:0
+}
+@media(max-width:480px),(any-pointer:coarse) {
+  #workspace .annotation-expanded {padding-top:calc(44px + env(safe-area-inset-top,0px))}
+}
