@@ -6,7 +6,29 @@ import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
 import {PDFDocument,rgb} from "pdf-lib";
 const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
-const server=createServer(async(req,res)=>{try{const u=new URL(req.url,"http://localhost"),prefix=Object.keys(roots).find(k=>u.pathname.startsWith(k));if(!prefix){res.writeHead(404).end();return;}const root=roots[prefix],path=resolve(root,decodeURIComponent(u.pathname.slice(prefix.length))||"index.html");if(!path.startsWith(root+sep)){res.writeHead(403).end();return;}const bytes=await readFile(path);res.writeHead(200,{"Content-Type":types[extname(path)]||"application/octet-stream","Cache-Control":"no-cache"});res.end(bytes);}catch{res.writeHead(404).end();}});
+const studioBuild=JSON.parse(await readFile(resolve(roots["/LibellusStudio/"],"build-info.json"),"utf8"));
+const upgradeId=studioBuild.build==="f".repeat(20)?"e".repeat(20):"f".repeat(20);
+let studioRevision=1;
+const server=createServer(async(req,res)=>{
+  try{
+    const u=new URL(req.url,"http://localhost"),prefix=Object.keys(roots).find(k=>u.pathname.startsWith(k));
+    if(!prefix){res.writeHead(404).end();return;}
+    const root=roots[prefix],upgrade=prefix==="/LibellusStudio/"&&studioRevision===2;
+    let rel=decodeURIComponent(u.pathname.slice(prefix.length))||"index.html";
+    if(upgrade&&rel.startsWith("assets/")){
+      if(!rel.startsWith("assets/"+upgradeId+"/")){res.writeHead(404).end();return;}
+      rel=rel.replace("assets/"+upgradeId+"/","assets/"+studioBuild.build+"/");
+    }
+    const path=resolve(root,rel);if(!path.startsWith(root+sep)){res.writeHead(403).end();return;}
+    let bytes=await readFile(path);
+    if(upgrade&&["index.html","sw.js","build-info.json","manifest.webmanifest","release-manifest.json"].includes(rel)){
+      let content=bytes.toString().replaceAll(studioBuild.build,upgradeId);
+      if(rel==="index.html")content=content.replace("</footer>","<span id=\"qaUpgradeMarker\">Actualización de prueba</span></footer>");
+      bytes=Buffer.from(content);
+    }
+    res.writeHead(200,{"Content-Type":types[extname(path)]||"application/octet-stream","Cache-Control":"no-cache"});res.end(bytes);
+  }catch{res.writeHead(404).end();}
+});
 await new Promise(r=>server.listen(0,"127.0.0.1",r));const origin="http://127.0.0.1:"+server.address().port,url=origin+"/LibellusStudio/";
 const sample=await PDFDocument.create();for(const [i,color] of [rgb(1,0,0),rgb(0,1,0),rgb(0,0,1)].entries()){const p=sample.addPage([200+i*10,300]);p.drawRectangle({x:0,y:0,width:p.getWidth(),height:p.getHeight(),color});}
 const file={name:"sample.pdf",mimeType:"application/pdf",buffer:Buffer.from(await sample.save())};
@@ -15,6 +37,7 @@ const textDoc=await PDFDocument.create();
 for(let i=0;i<2;i++){const p=textDoc.addPage([240,320]);p.drawText("Texto del cuaderno para revisar",{x:30,y:170,size:10});}
 const textFile={name:"cuaderno.pdf",mimeType:"application/pdf",buffer:Buffer.from(await textDoc.save())};
 async function run(browserType,name){
+  studioRevision=1;
   const browser=await browserType.launch({headless:true}),context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:"dark",acceptDownloads:true}),page=await context.newPage(),errors=[],requests=[];
   page.on("pageerror",e=>errors.push(e.message));page.on("request",r=>requests.push(r.url()));
   try{
@@ -457,6 +480,46 @@ async function run(browserType,name){
       console.log(name+": no password tool without verified QPDF build");
     }
     await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
+    // Real two-tab service-worker upgrade. The fixture server switches to
+    // a different immutable asset prefix and removes the old one from the
+    // network. The existing tab must still use its cached, matching assets.
+    await context.setOffline(false);
+    const oldPage=await context.newPage(),oldErrors=[];oldPage.on("pageerror",e=>oldErrors.push(e.message));
+    await oldPage.goto(url);
+    await oldPage.locator('[data-tool="organize"]').click();await oldPage.locator("#files").setInputFiles(file);
+    await oldPage.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll(".page-card").length===3);
+    await page.waitForFunction(()=>!document.querySelector("#update").disabled);
+    const pageCountBefore=await page.locator(".page-card").count();assert.equal(pageCountBefore,2);
+    const cacheBefore=await page.evaluate(()=>caches.keys());
+    studioRevision=2;
+    const dismissed=page.waitForEvent("dialog").then(async d=>{assert.match(d.message(),/Actualizar cerrará/);await d.dismiss();});
+    await page.locator("#update").click();await dismissed;
+    await page.waitForFunction(async()=>!document.querySelector("#update").disabled&&!!(await navigator.serviceWorker.getRegistration("./"))?.waiting,{},{timeout:130000});
+    assert.equal(await page.locator(".page-card").count(),pageCountBefore);
+    const accepted=page.waitForEvent("dialog").then(async d=>{assert.match(d.message(),/Actualizar cerrará/);await d.accept();});
+    await page.locator("#update").click();await accepted;
+    await page.locator("#qaUpgradeMarker").waitFor({timeout:90000});
+    assert.equal(await page.locator(".page-card").count(),0);
+    await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
+    await oldPage.waitForFunction(()=>document.querySelector("#update").textContent==="Recargar",{},{timeout:60000});
+    assert.equal(await oldPage.locator(".page-card").count(),3);
+    await oldPage.locator("#exportAll").click();await oldPage.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
+    const preserved=await PDFDocument.load(Uint8Array.from(await oldPage.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
+    assert.equal(preserved.getPageCount(),3);assert.deepEqual(oldErrors,[]);
+    // The sibling PWA's cache must survive both installation and activation.
+    const cacheAfter=await page.evaluate(()=>caches.keys());
+    const stableCaches=cacheBefore.filter(k=>k.includes("archaiosmagister-libellus-")&&!k.includes("archaiosmagister-libellus-studio-"));
+    assert.ok(stableCaches.length>0&&stableCaches.every(k=>cacheAfter.includes(k)));
+    assert.ok(cacheAfter.some(k=>k.includes("archaiosmagister-libellus-studio-")&&k.endsWith(studioBuild.build)));
+    assert.ok(cacheAfter.some(k=>k.includes("archaiosmagister-libellus-studio-")&&k.endsWith(upgradeId)));
+    // Close the other tab without forcing a beforeunload reload.
+    await oldPage.close({runBeforeUnload:false});
+    await context.setOffline(true);
+    await page.reload({waitUntil:"load"});await page.locator("#qaUpgradeMarker").waitFor();
+    await page.locator('[data-tool="organize"]').click();await page.locator("#files").setInputFiles(file);
+    await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll(".page-card").length===3);
+    await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
+    console.log(name+": real Studio update, dismissal preserves pages, confirmed reload, old tab cache, sibling isolation and new offline export passed");
     await stable.reload({waitUntil:"load"});assert.equal(await stable.title(),"Libellus");assert.deepEqual(errors,[]);assert.ok(requests.every(r=>r.startsWith(origin)||r.startsWith("blob:")||r.startsWith("data:")));
     console.log(name+": organizer, independent copies, rendered PDF, extraction, split, booklet, OLED, isolation and offline passed");
   }finally{await browser.close();}
