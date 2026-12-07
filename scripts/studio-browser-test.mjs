@@ -4,7 +4,7 @@ import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {execFileSync} from "node:child_process";
 import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
-import {PDFDocument,rgb} from "pdf-lib";
+import {PDFDocument,PDFOperator,PDFName,PDFHexString,rgb} from "pdf-lib";
 import {zipSync,unzipSync} from "fflate";
 const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
 const studioBuild=JSON.parse(await readFile(resolve(roots["/LibellusStudio/"],"build-info.json"),"utf8"));
@@ -51,6 +51,21 @@ async function run(browserType,name){
     await page.locator("#search").fill("extraer texto");assert.equal(await page.locator("[data-tool]:visible").count(),1);await page.locator("#search").clear();
 
     {
+    // Real regression for the PDF produced by LibreOffice: a glyph sequence
+    // with an explicit replacement /ActualText. No engine download required.
+    const semanticDoc=await PDFDocument.create(),semanticPage=semanticDoc.addPage([148*72/25.4,210*72/25.4]);
+    const marked=semanticDoc.context.obj({ActualText:PDFHexString.fromText("ό")});
+    semanticPage.pushOperators(PDFOperator.of("BDC",[PDFName.of("Span"),marked]));
+    semanticPage.drawText("o",{x:50,y:500,size:12});
+    semanticPage.pushOperators(PDFOperator.of("EMC"));
+    semanticPage.drawText("Latin",{x:50,y:470,size:12});
+    const semanticBytes=Array.from(await semanticDoc.save());
+    const report=await page.evaluate(async data=>{
+      const build=await(await fetch("./build-info.json")).json(),base=new URL("./assets/"+build.build+"/",location.href);
+      const {auditWordPDF}=await import(new URL("word-audit.mjs",base).href);
+      return auditWordPDF(new Uint8Array(data),"ό Latin");
+    },semanticBytes);
+    assert.deepEqual(report.warnings,[]);assert.equal(report.actualTextSpans,1);assert.equal(report.loss,0);
     // Real DOCX ZIP fixtures; both browser engines test detection and XML preservation.
     const wordNs="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const xml=(s)=>new TextEncoder().encode(s);

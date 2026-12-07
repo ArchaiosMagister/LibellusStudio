@@ -80,8 +80,8 @@ async function run(type,name){
           const info=await (await fetch("./build-info.json")).json(),renderer=await import("./assets/"+info.build+"/renderer.mjs");
           const link=document.querySelector("#wordResults a"),bytes=new Uint8Array(await (await fetch(link.href)).arrayBuffer()),doc=await renderer.openRendered(bytes);
           try{const items=[];for(let i=1;i<=doc.numPages;i++){
-            const p=await doc.getPage(i),tc=await p.getTextContent({disableNormalization:true});
-            items.push({page:i,items:tc.items.map(t=>({str:t.str,transform:t.transform,width:t.width,hasEOL:t.hasEOL,fontName:t.fontName}))});p.cleanup();
+            const p=await doc.getPage(i),tc=await p.getTextContent({disableNormalization:true,includeMarkedContent:true});
+            items.push({page:i,items:tc.items.map(t=>({str:t.str,type:t.type,actualText:t.actualText,transform:t.transform,width:t.width,hasEOL:t.hasEOL,fontName:t.fontName}))});p.cleanup();
           }return items;}finally{await doc.destroy();}
         });
         await writeFile(readingPath+".json",JSON.stringify({audit,poppler,pdfFonts,pdfjs},null,2));
@@ -98,7 +98,14 @@ async function run(type,name){
         for(const q of pdf.getPages()){assert.ok(Math.abs(q.getWidth()-(i?297:148)*72/25.4)<2);assert.ok(Math.abs(q.getHeight()-210*72/25.4)<2);}
         const text=execFileSync("pdftotext",["-layout",path,"-"],{encoding:"utf8"}).normalize("NFC");
         for(const needle of ["Cæsar","prœlium","ἄνθρωπος","ἀγαθός","ῥυθμός","amaveramus"])assert.ok(text.includes(needle),name+" "+label+" "+kind+" missing "+needle);
-        const pdfFonts=execFileSync("pdffonts",[path],{encoding:"utf8"});assert.match(pdfFonts,/Pagella/i);
+        const pdfFonts=execFileSync("pdffonts",[path],{encoding:"utf8"});assert.match(pdfFonts,/Pagella-Regular/i);assert.match(pdfFonts,/Pagella-Italic/i);
+        const exactReport=await page.evaluate(async({data,expected})=>{
+          const build=await (await fetch("./build-info.json")).json(),{auditWordPDF}=await import("./assets/"+build.build+"/word-audit.mjs");
+          return auditWordPDF(new Uint8Array(data),expected);
+        },{data:Array.from(await readFile(path)),expected:"Cæsar prœlium ἡ σοφία· λόγῳ, ῥυθμός, ᾧ. amaveramus ἄνθρωπος Second page · puellæ · ἀγαθός"});
+        assert.deepEqual(exactReport.warnings,[],name+" "+kind+" "+JSON.stringify(exactReport));
+        assert.ok(exactReport.actualTextSpans>=4,"The ActualText regression must exercise real replacement spans.");
+        console.log(name,label,kind,"Greek audit",JSON.stringify(exactReport));
         await writeFile(path+".txt",text+"\n"+pdfFonts);
       }
     }
