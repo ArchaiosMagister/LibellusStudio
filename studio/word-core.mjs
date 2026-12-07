@@ -211,5 +211,13 @@ export function missingGlyphs(expected,actual,specialOnly=false,options={}){
   const want=glyphCounts(expected,specialOnly,options),have=glyphCounts(actual,specialOnly,options);
   return [...want].map(([glyph,count])=>({glyph,missing:Math.max(0,count-(have.get(glyph)||0))})).filter(x=>x.missing>0);
 }
+// Three actually distinct layout strategies for a portrait A4 source.
+// "auto" is a dispatch policy, not a fourth layout.
+export const WORD_COMPARISONS=Object.freeze([
+  Object.freeze({id:"01_proporcional",label:"Reducción proporcional",mode:"scale",margins:"adapt"}),
+  Object.freeze({id:"02_adaptado_A5",label:"Adaptación a A5",mode:"adapt",margins:"adapt"}),
+  Object.freeze({id:"03_margenes_folleto",label:"Adaptación con márgenes de folleto",mode:"adapt",margins:"booklet"})
+]);
+export function canCompareWord(kind){return kind==="a4-portrait";}
 export function isA5Points(width,height){return paper(width*20,height*20)==="a5-portrait";}
 export const BOOKLET_OPTIONS=Object.freeze({mode:"booklet",input:"single",paper:"a4",range:"",cut:50,margin:0,gutter:0,signature:0,preserveBack:false,marks:false,rtl:false,manual:false,reverseBacks:false,separateSignatures:false,creep:0,numberPages:false});

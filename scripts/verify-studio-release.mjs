@@ -9,6 +9,9 @@ assert.ok(sw.includes(clientWord?'archaiosmagister-libellus-word-beta-':'archaio
 assert.ok(html.includes('Content-Security-Policy'));assert.ok(html.includes("default-src 'none'"));assert.ok(html.includes("wasm-unsafe-eval"));assert.ok(!html.includes("'unsafe-eval'"));
 const inline=html.match(/<script>([\s\S]*?)<\/script>/)[1];assert.ok(html.includes("'sha256-"+createHash("sha256").update(inline).digest("base64")+"'"));
 assert.ok(!/(?:src|href)=["']https?:\/\//i.test(html));
+const upstream="https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz";
+assert.equal(html.includes("connect-src 'self' blob: data: "+upstream+";"),clientWord);
+assert.ok(!sw.includes("registry.npmjs.org"),"Word workers must not access the package registry.");
 const paths=new Set();let total=0;
 for(const item of manifest.files){
   const p=resolve(root,item.path);assert.ok(p.startsWith(root+sep)&&!paths.has(item.path));paths.add(item.path);

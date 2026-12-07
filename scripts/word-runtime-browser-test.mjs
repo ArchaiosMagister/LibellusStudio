@@ -7,7 +7,7 @@ import {resolve,extname,sep} from "node:path";
 import {execFileSync} from "node:child_process";
 import {chromium,webkit} from "playwright";
 import {PDFDocument} from "pdf-lib";
-import {zipSync} from "fflate";
+import {zipSync,unzipSync} from "fflate";
 const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=resolve(clientWord?"dist-word-beta":"dist-studio"),prefix=clientWord?"/LibellusStudio/word-beta/":"/LibellusStudio/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
 const types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".json":"application/json",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".data":"application/octet-stream",".otf":"font/otf"};
 const reqs=[];
@@ -43,7 +43,8 @@ async function run(type,name){
   reqs.length=0;
   const browser=await type.launch({headless:true}),context=await browser.newContext({acceptDownloads:true}),page=await context.newPage(),errors=[];
   page.on("pageerror",e=>{errors.push(e.message);console.log(name,"page error",e.message.slice(-1800));});
-  context.on("console",m=>console.log(name,m.type(),m.text().slice(0,2000)));
+  const lifecycle=[],runtimeAborts=[];
+  context.on("console",m=>{const message=m.text();console.log(name,m.type(),message.slice(0,2000));if(message.startsWith("Libellus Word: "))lifecycle.push(message);if(/Aborted\(|Unreachable code should not be executed|user callback triggered after runtime exited|^handleDestroy$/.test(message))runtimeAborts.push(message);});
   context.on("requestfailed",r=>console.log(name,"request failed",r.url(),r.failure()?.errorText));
   context.on("response",r=>{if(r.status()>=400||/vendor\/word\/wasm\//.test(r.url()))console.log(name,"response",r.status(),r.url());});
   page.on("worker",w=>console.log(name,"worker",w.url()));
@@ -56,16 +57,18 @@ async function run(type,name){
       await Promise.all([page.waitForNavigation({timeout:120000}),page.locator("#wordActivate").click()]);
     }
     await page.waitForFunction(()=>crossOriginIsolated&&typeof SharedArrayBuffer!=="undefined"&&document.querySelector("#wordFile").onchange,{},{timeout:120000});
+    const upstream="https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz",downloads=[];
+    context.on("request",r=>{if(r.url()===upstream)downloads.push({method:r.method(),url:r.url()});});
     if(clientWord){
+      assert.ok(await page.locator("#wordManual").evaluate(el=>!el.open));
+      await page.locator("#wordManual summary").click();
       assert.ok(await page.locator("#wordPackagePanel").isVisible());
       await page.locator("#wordPackage").setInputFiles({name:"invalid.tgz",mimeType:"application/gzip",buffer:Buffer.alloc(512)});
       await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:30000});
       assert.ok(await page.locator("#wordConvert").isDisabled());
-      const pack=JSON.parse(await readFile(".word-lab/pack.json","utf8"))[0];
-      await page.locator("#wordPackage").setInputFiles(resolve(".word-lab",pack.filename),{timeout:120000});
-      await page.waitForFunction(()=>document.querySelector("#wordEngineInfo").textContent.includes("guardado")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:240000});
-      assert.match(await page.locator("#wordEngineInfo").textContent(),/guardado/,await page.locator("#wordStatus").textContent());
-      assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,0,"The client package must not be served by Libellus");
+      await page.locator("#wordManual summary").click();
+      assert.ok(await page.locator("#wordManual").evaluate(el=>!el.open));
+      assert.equal(downloads.length,0);
     }
     async function convert(a5,label){
       const fixture=docx(a5);
@@ -73,6 +76,7 @@ async function run(type,name){
       await page.waitForFunction(()=>document.querySelector("#wordFontInfo").textContent.includes("4 archivo"));
       await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
       await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
+      if(clientWord)assert.match(await page.locator("#wordConvert").textContent(),label==="a5"?/Instalar motor y convertir/:/Convertir y generar folleto/);
       await page.locator("#wordConvert").click();
       const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
       try{
@@ -121,7 +125,11 @@ async function run(type,name){
       }
     }
     await convert(true,"a5");
-    assert.ok(await page.locator("#wordEngineInfo").textContent().then(s=>s.includes("guardado")));
+    if(clientWord){
+      assert.match(await page.locator("#wordEngineInfo").textContent(),/instalado/);
+      assert.deepEqual(downloads,[{method:"GET",url:upstream}],"First conversion must fetch the original package exactly once, directly from its publisher");
+      assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,0,"The client package must not be served by Libellus");
+    }else assert.match(await page.locator("#wordEngineInfo").textContent(),/instalado/);
     // Verify the live response policy: the exception is confined to the
     // three pinned worker scripts. No origin-wide connections or eval in UI.
     const policies=await page.evaluate(async()=>{
@@ -142,6 +150,37 @@ async function run(type,name){
     await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
     assert.ok(await page.evaluate(()=>crossOriginIsolated));
     await convert(false,"a4-offline");
+    // All three layouts from the very same A4 source, while still offline.
+    const beforeMode=await page.locator("#wordMode").inputValue(),beforeMargins=await page.locator("#wordMargins").inputValue();
+    await page.locator("#wordCompare").click();
+    await page.waitForFunction(()=>/^\d de 3 versiones de lectura/.test(document.querySelector("#wordStatus").textContent)||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:420000});
+    assert.match(await page.locator("#wordStatus").textContent(),/3 de 3 versiones de lectura · 3 folletos A4/);
+    assert.equal(await page.locator("#wordMode").inputValue(),beforeMode);assert.equal(await page.locator("#wordMargins").inputValue(),beforeMargins);
+    const cards=page.locator("#wordComparisons [data-word-variant]");assert.equal(await cards.count(),3);
+    const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#wordCompareArchive a").click()]);
+    const zipPath=qa+"/"+name+"-comparativa.zip";await download.saveAs(zipPath);
+    const files=unzipSync(new Uint8Array(await readFile(zipPath))),keys=Object.keys(files);
+    assert.equal(keys.length,3);assert.ok(keys.every(k=>k.endsWith("_folleto_A4.pdf")));
+    for(const id of ["01_proporcional","02_adaptado_A5","03_margenes_folleto"]){
+      const filename=keys.find(k=>k.includes(id));assert.ok(filename);
+      const path=qa+"/"+name+"-"+filename;await writeFile(path,files[filename]);
+      const pdf=await PDFDocument.load(files[filename]);assert.equal(pdf.getPageCount(),2);
+      for(const p of pdf.getPages()){assert.ok(Math.abs(p.getWidth()-297*72/25.4)<2);assert.ok(Math.abs(p.getHeight()-210*72/25.4)<2);}
+      const text=execFileSync("pdftotext",["-layout",path,"-"],{encoding:"utf8"}).normalize("NFC");
+      for(const needle of ["Cæsar","prœlium","ἄνθρωπος","ἀγαθός","ῥυθμός"])assert.ok(text.includes(needle),id+" missing "+needle);
+      const card=page.locator('[data-word-variant="'+id+'"]');assert.equal(await card.locator("a").count(),2);
+    }
+    // Same text but distinct placement/scale: compare positioned word boxes.
+    const positions=keys.map(k=>execFileSync("pdftotext",["-bbox",qa+"/"+name+"-"+k,"-"],{encoding:"utf8"}).match(/<word xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">Cæsar<\/word>/)?.slice(1).map(Number));
+    assert.ok(positions.every(p=>p?.length===4));assert.equal(new Set(positions.map(p=>p.map(x=>x.toFixed(2)).join(","))).size,3);
+    console.log(name+": three distinct A4 booklet layouts in one offline ZIP");
+    // Two individual conversions and one shared comparison session. Require
+    // a confirmed queue barrier in each; neither filter errors nor permit
+    // the known upstream aborting native destructor.
+    assert.deepEqual(lifecycle.filter(s=>s.startsWith("Libellus Word: cierre ")),Array(3).fill("Libellus Word: cierre cola confirmada"));
+    assert.deepEqual(runtimeAborts,[]);
+    console.log(name+" lifecycle",JSON.stringify(lifecycle));
+    if(clientWord)assert.equal(downloads.length,1,"Offline conversion must not download the package again");
     assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
     assert.deepEqual(errors,[]);
     console.log(name+": Word WASM direct conversion, real A5/A4 and offline verified");

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {convertWordBytes,withWordWorker,createWordWorker} from "../studio/word-runtime.mjs";
 import {allocateTableWidths} from "../studio/word-tables.mjs";
 import {semanticTextItems} from "../studio/pdf-actualtext.mjs";
 import {patchActualText} from "../scripts/patch-pdfjs-actualtext.mjs";
@@ -79,4 +80,89 @@ test("la auditoría de presencia admite versalitas latinas sin degradar ligadura
   assert.deepEqual(missingGlyphs("Appendix grammaticæ","APPENDIX GRAMMATICÆ",true,options),[]);
   assert.deepEqual(missingGlyphs("æ œ ἄ ό ᾧ","AE OE α ο ω",true,options),[{glyph:"æ",missing:1},{glyph:"œ",missing:1},{glyph:"ἄ",missing:1},{glyph:"ό",missing:1},{glyph:"ᾧ",missing:1}]);
   assert.deepEqual(missingGlyphs("æ","Æ",true),[{glyph:"æ",missing:1}]);
+});
+
+test("la comparativa usa tres tratamientos distintos y no duplica documentos A5",async()=>{
+  const {WORD_COMPARISONS,canCompareWord}=await import("../studio/word-core.mjs");
+  assert.deepEqual(WORD_COMPARISONS.map(x=>[x.mode,x.margins]),[["scale","adapt"],["adapt","adapt"],["adapt","booklet"]]);
+  assert.equal(new Set(WORD_COMPARISONS.map(x=>x.id)).size,3);
+  assert.ok(canCompareWord("a4-portrait"));
+  for(const k of ["a5-portrait","a4-landscape","mixed","unknown"])assert.equal(canCompareWord(k),false);
+});
+
+function fakeWordFactory(scenarios,records){
+  return ()=>{
+    const config=scenarios[records.length]||{},record={messages:[],terminated:false};records.push(record);
+    const worker={
+      terminate(){record.terminated=true;},
+      postMessage(m){
+        record.messages.push(m.type);
+        const emit=data=>queueMicrotask(()=>{if(!record.terminated)worker.onmessage?.({data:{id:m.id,...data}});});
+        if(m.type==="init"){
+          if(!m.sofficeJs){
+            record.barriers=(record.barriers||0)+1;
+            if(!config.drainStall)emit({type:"ready"});
+            return;
+          }
+          if(config.stall){emit({type:"progress",progress:{phase:"filesystem",percent:69}});return;}
+          if(config.initError){emit({type:"error",error:"init error"});return;}
+          emit({type:"ready"});
+        }
+        if(m.type==="convert"){
+          if(config.convertError)emit({type:"error",error:"DOCX inválido"});
+          else emit({type:"result",data:new TextEncoder().encode(config.badPdf?"invalid":"%PDF-1.7\n")});
+        }
+        if(m.type==="destroy")throw Error("The pinned upstream destroy API is unsafe");
+      }
+    };
+    queueMicrotask(()=>worker.onmessage?.({data:{type:"loaded"}}));
+    return worker;
+  };
+}
+const shortWordTimes={load:1000,init:1000,filesystem:15,convert:1000,drain:15,retryDelay:1};
+test("reinicia una sola vez el arranque bloqueado y vacía la cola antes de entregar el PDF",async()=>{
+  const records=[],stages=[],input=new Uint8Array([80,75,1,2]),original=input.slice();
+  const pdf=await convertWordBytes(input,{onState:s=>stages.push(s),workerOptions:{times:shortWordTimes,workerFactory:fakeWordFactory([{stall:true},{}],records)}});
+  assert.equal(new TextDecoder().decode(pdf),"%PDF-1.7\n");
+  assert.deepEqual(input,original);
+  assert.deepEqual(records.map(r=>r.messages),[["init"],["init","convert","init"]]);
+  assert.ok(records.every(r=>r.terminated));
+  assert.equal(stages.filter(s=>s.stage==="retry").length,1);
+  assert.equal(stages.at(-1).drained,true);
+});
+test("no repite un DOCX inválido ni un fallo definitivo de arranque",async()=>{
+  for(const [scenarios,pattern,messages] of [
+    [[{convertError:true}],/DOCX inválido/,[["init","convert","init"]]],
+    [[{stall:true},{stall:true}],/bloqueado/,[["init"],["init"]]],
+    [[{initError:true}],/init error/,[["init"]]]
+  ]){
+    const records=[];
+    await assert.rejects(convertWordBytes(new Uint8Array([80,75]),{workerOptions:{times:shortWordTimes,workerFactory:fakeWordFactory(scenarios,records)}}),pattern);
+    assert.deepEqual(records.map(r=>r.messages),messages);assert.ok(records.every(r=>r.terminated));
+  }
+});
+test("una barrera de cola bloqueada conserva el PDF válido y termina el worker",async()=>{
+  const records=[],stages=[];
+  const pdf=await convertWordBytes(new Uint8Array([80,75]),{onState:s=>stages.push(s),workerOptions:{times:shortWordTimes,workerFactory:fakeWordFactory([{drainStall:true}],records)}});
+  assert.match(new TextDecoder().decode(pdf),/^%PDF-/);
+  assert.deepEqual(records[0].messages,["init","convert","init"]);
+  assert.ok(records[0].terminated);assert.equal(stages.at(-1).drained,false);
+});
+test("cancelar un arranque no crea otro worker ni transfiere el DOCX",async()=>{
+  const records=[],controller=new AbortController();
+  const result=convertWordBytes(new Uint8Array([80,75]),{signal:controller.signal,onProgress:()=>controller.abort(),workerOptions:{times:shortWordTimes,workerFactory:fakeWordFactory([{stall:true}],records)}});
+  await assert.rejects(result,/cancelada/);assert.deepEqual(records.map(r=>r.messages),[["init"]]);assert.ok(records[0].terminated);
+});
+
+test("una sesión de comparación procesa tres documentos secuencialmente y evita destroy",async()=>{
+  const records=[],stages=[],sources=[new Uint8Array([80,75,1]),new Uint8Array([80,75,2]),new Uint8Array([80,75,3])];
+  const result=await withWordWorker(async session=>{
+    const pdfs=[];
+    for(const source of sources){assert.ok(session.isReady());pdfs.push(await session.convert(source));}
+    return pdfs;
+  },{onState:s=>stages.push(s),workerOptions:{times:shortWordTimes,workerFactory:fakeWordFactory([{}],records)}});
+  assert.equal(result.length,3);assert.equal(records.length,1);
+  assert.deepEqual(records[0].messages,["init","convert","convert","convert","init"]);
+  assert.equal(records[0].barriers,1);assert.ok(records[0].terminated);
+  assert.equal(stages.filter(s=>s.stage==="convert").length,3);assert.equal(stages.at(-1).drained,true);
 });

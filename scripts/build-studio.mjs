@@ -4,7 +4,7 @@ import {cp,mkdir,readFile,writeFile,rm,readdir,rename,access} from "node:fs/prom
 import {createHash} from "node:crypto";
 import {Resvg} from "@resvg/resvg-js";
 import {patchActualText} from "./patch-pdfjs-actualtext.mjs";
-const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=clientWord?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=clientWord?"1.0.2-beta.1":"1.0.2";
+const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=clientWord?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=clientWord?"1.0.2-beta.5":"1.0.3";
 await rm(root,{recursive:true,force:true});await cp("studio",root,{recursive:true});
 await cp("dist/assets/"+stable.build+"/vendor",root+"/vendor",{recursive:true});
 // Preserve the pinned upstream reader everywhere except this Studio worker.
@@ -98,7 +98,8 @@ for(const p of ["icon.svg","icon-180.png","icon-192.png","icon-512.png","icon-ma
 let html=await readFile(root+"/index.html","utf8");
 const boot=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];if(!boot)throw Error("Missing early appearance bootstrap.");
 const bootHash=createHash("sha256").update(boot).digest("base64");
-const policy="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-"+bootHash+"'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const upstreamPackage=clientWord?" https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz":"";
+const policy="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-"+bootHash+"'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:"+upstreamPackage+"; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
 html=html.replace('<meta charset="utf-8">','<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer">');
 for(const p of ["./app.mjs","./style.css","./vendor/pdf-lib.min.js","./vendor/fontkit.umd.min.js","./icon.svg","./icon-180.png"])html=html.replace(p,"./"+asset+"/"+p.slice(2));await writeFile(root+"/index.html",html);
 const manifest=JSON.parse(await readFile(root+"/manifest.webmanifest","utf8"));for(const i of manifest.icons)i.src="./"+asset+"/"+i.src.slice(2);await writeFile(root+"/manifest.webmanifest",JSON.stringify(manifest,null,2)+"\n");
