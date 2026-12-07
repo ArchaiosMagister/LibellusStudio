@@ -41,8 +41,10 @@ export async function importWordPackage(file,signal,progress){
   const manifest=await (await fetch(new URL("runtime.json",ROOT),{signal})).json(),reg=await navigator.serviceWorker.getRegistration();
   if(!reg||new URL(reg.scope).href!==new URL("./",location.href).href)throw Error("La instalación de Word no está controlada por su PWA.");
   const state=await cacheStatus(signal);if(state.hash!==manifest.hash)throw Error("Actualiza la PWA antes de instalar el paquete.");
-  const {installWordPackage}=await import("./word-package.mjs");
-  await installWordPackage(file,manifest,reg.scope,signal,progress);
+  if(state.ready)return state;
+  const {installWordPackage,downloadWordPackage}=await import("./word-package.mjs");
+  if(file)await installWordPackage(file,manifest,reg.scope,signal,progress);
+  else await downloadWordPackage(manifest,reg.scope,signal,progress);
   const saved=await cacheStatus(signal);if(!saved.ready||saved.hash!==manifest.hash)throw Error("No se pudo completar el almacenamiento local.");
   return saved;
 }

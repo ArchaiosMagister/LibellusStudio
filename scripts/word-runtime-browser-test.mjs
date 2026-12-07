@@ -56,16 +56,18 @@ async function run(type,name){
       await Promise.all([page.waitForNavigation({timeout:120000}),page.locator("#wordActivate").click()]);
     }
     await page.waitForFunction(()=>crossOriginIsolated&&typeof SharedArrayBuffer!=="undefined"&&document.querySelector("#wordFile").onchange,{},{timeout:120000});
+    const upstream="https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz",downloads=[];
+    context.on("request",r=>{if(r.url()===upstream)downloads.push({method:r.method(),url:r.url()});});
     if(clientWord){
+      assert.ok(await page.locator("#wordManual").evaluate(el=>!el.open));
+      await page.locator("#wordManual summary").click();
       assert.ok(await page.locator("#wordPackagePanel").isVisible());
       await page.locator("#wordPackage").setInputFiles({name:"invalid.tgz",mimeType:"application/gzip",buffer:Buffer.alloc(512)});
       await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:30000});
       assert.ok(await page.locator("#wordConvert").isDisabled());
-      const pack=JSON.parse(await readFile(".word-lab/pack.json","utf8"))[0];
-      await page.locator("#wordPackage").setInputFiles(resolve(".word-lab",pack.filename),{timeout:120000});
-      await page.waitForFunction(()=>document.querySelector("#wordEngineInfo").textContent.includes("guardado")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:240000});
-      assert.match(await page.locator("#wordEngineInfo").textContent(),/guardado/,await page.locator("#wordStatus").textContent());
-      assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,0,"The client package must not be served by Libellus");
+      await page.locator("#wordManual summary").click();
+      assert.ok(await page.locator("#wordManual").evaluate(el=>!el.open));
+      assert.equal(downloads.length,0);
     }
     async function convert(a5,label){
       const fixture=docx(a5);
@@ -73,6 +75,7 @@ async function run(type,name){
       await page.waitForFunction(()=>document.querySelector("#wordFontInfo").textContent.includes("4 archivo"));
       await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
       await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
+      if(clientWord)assert.match(await page.locator("#wordConvert").textContent(),label==="a5"?/Instalar motor y convertir/:/Convertir y generar folleto/);
       await page.locator("#wordConvert").click();
       const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
       try{
@@ -121,7 +124,11 @@ async function run(type,name){
       }
     }
     await convert(true,"a5");
-    assert.ok(await page.locator("#wordEngineInfo").textContent().then(s=>s.includes("guardado")));
+    if(clientWord){
+      assert.match(await page.locator("#wordEngineInfo").textContent(),/instalado/);
+      assert.deepEqual(downloads,[{method:"GET",url:upstream}],"First conversion must fetch the original package exactly once, directly from its publisher");
+      assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,0,"The client package must not be served by Libellus");
+    }else assert.match(await page.locator("#wordEngineInfo").textContent(),/instalado/);
     // Verify the live response policy: the exception is confined to the
     // three pinned worker scripts. No origin-wide connections or eval in UI.
     const policies=await page.evaluate(async()=>{
@@ -142,6 +149,7 @@ async function run(type,name){
     await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
     assert.ok(await page.evaluate(()=>crossOriginIsolated));
     await convert(false,"a4-offline");
+    if(clientWord)assert.equal(downloads.length,1,"Offline conversion must not download the package again");
     assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
     assert.deepEqual(errors,[]);
     console.log(name+": Word WASM direct conversion, real A5/A4 and offline verified");

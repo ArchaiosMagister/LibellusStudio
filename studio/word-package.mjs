@@ -69,18 +69,40 @@ export async function readPackage(stream,manifest,onFile,signal,progress=()=>{})
     return seen.size;
   }finally{signal?.removeEventListener("abort",abort);await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
-export async function installWordPackage(file,manifest,scope,signal,progress){
-  if(!(file instanceof Blob)||file.size<100||file.size>MAX_PACKAGE)throw Error("Selecciona el paquete original .tgz (máximo 320 MiB).");
+async function installWordStream(stream,manifest,scope,signal,progress){
   if(typeof DecompressionStream==="undefined"||!crypto.subtle||!globalThis.caches)throw Error("Este navegador no permite instalar el motor local.");
+  let compressed=0;
+  const bounded=stream.pipeThrough(new TransformStream({transform(chunk,controller){
+    compressed+=chunk.byteLength;if(compressed>MAX_PACKAGE)throw Error("El paquete del motor supera 320 MiB.");
+    controller.enqueue(chunk);
+  }}));
   validatePackageManifest(manifest);
   const prefix="archaiosmagister-libellus-word-runtime-"+scope+"-";
   const cache=await caches.open(prefix+manifest.hash);
   const key=f=>new Request(new URL("word-runtime-cache/"+manifest.hash+"/"+f.path,scope));
   const types={".js":"text/javascript",".wasm":"application/wasm",".data":"application/octet-stream"};
-  return readPackage(file.stream().pipeThrough(new DecompressionStream("gzip")),manifest,async(f,bytes)=>{
+  return readPackage(bounded.pipeThrough(new DecompressionStream("gzip")),manifest,async(f,bytes)=>{
     const ext=f.path.slice(f.path.lastIndexOf(".")),headers={"Content-Type":types[ext],"Content-Length":String(f.bytes),"Cross-Origin-Resource-Policy":"same-origin"};
     // Only bytes which passed the individual SHA-256 are ever exposed to
     // the service worker. Partial installs cannot enable the converter.
     await cache.put(key(f),new Response(new Blob([bytes]),{headers}));
   },signal,progress);
+}
+
+export async function installWordPackage(file,manifest,scope,signal,progress){
+  if(!(file instanceof Blob)||file.size<100||file.size>MAX_PACKAGE)throw Error("Selecciona el paquete original .tgz (máximo 320 MiB).");
+  return installWordStream(file.stream(),manifest,scope,signal,progress);
+}
+export async function downloadWordPackage(manifest,scope,signal,progress){
+  validatePackageManifest(manifest);
+  // Only the pinned public upstream tarball. No Word data, credentials,
+  // user fonts, or referrer are sent, and redirects are refused.
+  if(typeof DecompressionStream==="undefined"||!crypto.subtle||!globalThis.caches)throw Error("Este navegador no permite instalar el motor local.");
+  let response;
+  try{response=await fetch(WORD_PACKAGE_URL,{mode:"cors",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal});}
+  catch(e){if(signal?.aborted)throw e;throw Error("No se pudo descargar el motor original. Comprueba Internet o usa la instalación manual del motor.");}
+  if(!response.ok||!response.body)throw Error("El proveedor del motor no está disponible ("+response.status+").");
+  const size=Number(response.headers.get("content-length"));
+  if(size>MAX_PACKAGE){await response.body.cancel();throw Error("El paquete del motor supera 320 MiB.");}
+  return installWordStream(response.body,manifest,scope,signal,progress);
 }
