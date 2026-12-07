@@ -51,7 +51,7 @@ export async function importWordPackage(file,signal,progress){
 // Distinguish an engine startup deadlock from a DOCX conversion failure.
 const initTimeout=message=>Object.assign(Error(message),{code:"WORD_INIT_TIMEOUT"});
 const cancelled=()=>Object.assign(Error("Operación cancelada."),{code:"WORD_CANCELLED"});
-const DEFAULT_TIMES=Object.freeze({load:20000,init:180000,filesystem:60000,convert:180000,destroy:6000,retryDelay:500});
+const DEFAULT_TIMES=Object.freeze({load:20000,init:180000,filesystem:60000,convert:180000,drain:6000,retryDelay:500});
 
 export function createWordWorker(fonts=[],onProgress=()=>{},options={}){
   const times={...DEFAULT_TIMES,...options.times};
@@ -91,11 +91,11 @@ export function createWordWorker(fonts=[],onProgress=()=>{},options={}){
     else if(m.type==="result")p.resolve(m.data);
     else p.reject(Error("Respuesta inesperada del motor Word."));
   };
-  function request(type,data,ms,transfer=[]){
+  function request(type,data,ms,transfer=[],operation=type){
     if(closed)return Promise.reject(Error("El motor Word está cerrado."));
     return new Promise((resolve,reject)=>{
-      const id=++serial,timer=setTimeout(()=>close(type==="init"?initTimeout("El motor Word no ha terminado de arrancar."):Error(type==="destroy"?"El motor no ha confirmado su cierre.":"La conversión de Word excedió el límite de tiempo.")),ms);
-      pending.set(id,{type,resolve,reject,timer,stall:null});
+      const id=++serial,timer=setTimeout(()=>close(operation==="init"?initTimeout("El motor Word no ha terminado de arrancar."):Error(operation==="drain"?"El motor no ha confirmado el fin de las operaciones.":"La conversión de Word excedió el límite de tiempo.")),ms);
+      pending.set(id,{type:operation,resolve,reject,timer,stall:null});
       try{worker.postMessage({type,id,...data},transfer);}catch(e){close(e);}
     });
   }
@@ -117,17 +117,22 @@ export function createWordWorker(fonts=[],onProgress=()=>{},options={}){
     async dispose(){
       if(disposing)return disposing;
       if(closed||!initialized){close();return false;}
-      // Upstream handleDestroy explicitly destroys LOK and terminates all
-      // pthreads, then acknowledges. Hard termination alone may interrupt the
-      // native cleanup and leave the next initialization racing the old one.
-      // Never let a defective destructor block the application or its PDF.
+      // Pinned upstream handleConvert is synchronous, with documentDestroy
+      // and temporary file unlinking in its finally block. The next init
+      // message can be handled only after that block has returned; when
+      // already initialized, handleInit immediately responds "ready" without
+      // touching WASM or the input. This is a queue barrier, NOT another init.
+      // Do NOT send "destroy": upstream 2.7.2 reads a non-exported PThread
+      // property, aborting Emscripten after LOK destruction (run 47838289460).
+      // Drain the document operations, then use browser-owned termination.
       disposing=(async()=>{
-        try{await request("destroy",{},times.destroy);return true;}
+        try{await request("init",{},times.drain,[],"drain");return true;}
         catch{return false;}
         finally{close();}
       })();
       return disposing;
     },
+    isReady:()=>initialized&&!closed&&!disposing,
     close
   };
 }
@@ -144,7 +149,7 @@ function retryPause(ms,signal){
 
 // At most one restart, and ONLY before a DOCX is transferred. A document
 // error, failed export, invalid PDF or cancellation is never silently retried.
-export async function convertWordBytes(bytes,{fonts=[],signal,onProgress=()=>{},onState=()=>{},workerOptions={}}={}){
+export async function withWordWorker(work,{fonts=[],signal,onProgress=()=>{},onState=()=>{},workerOptions={}}={}){
   for(let attempt=1;attempt<=2;attempt++){
     checkAbort(signal);
     onState({stage:"init",attempt});
@@ -153,9 +158,14 @@ export async function convertWordBytes(bytes,{fonts=[],signal,onProgress=()=>{},
     let initialized=false,retry=false;
     try{
       checkAbort(signal);await converter.initialize();checkAbort(signal);initialized=true;
-      onState({stage:"convert",attempt});
-      const pdf=await converter.convert(bytes);checkAbort(signal);
-      return pdf;
+      const session={
+        isReady:()=>converter.isReady(),
+        async convert(bytes){
+          checkAbort(signal);onState({stage:"convert",attempt});
+          const pdf=await converter.convert(bytes);checkAbort(signal);return pdf;
+        }
+      };
+      const result=await work(session);checkAbort(signal);return result;
     }catch(e){
       checkAbort(signal);
       if(!initialized&&attempt===1&&e?.code==="WORD_INIT_TIMEOUT")retry=true;
@@ -163,8 +173,8 @@ export async function convertWordBytes(bytes,{fonts=[],signal,onProgress=()=>{},
     }finally{
       if(initialized&&!signal?.aborted){
         onState({stage:"dispose",attempt});
-        const graceful=await converter.dispose();
-        onState({stage:"disposed",attempt,graceful});
+        const drained=await converter.dispose();
+        onState({stage:"disposed",attempt,drained});
       }else converter.close();
       signal?.removeEventListener("abort",abort);
     }
@@ -174,4 +184,8 @@ export async function convertWordBytes(bytes,{fonts=[],signal,onProgress=()=>{},
     }
   }
   throw Error("No se pudo iniciar el motor Word.");
+}
+
+export async function convertWordBytes(bytes,options={}){
+  return withWordWorker(session=>session.convert(bytes),options);
 }

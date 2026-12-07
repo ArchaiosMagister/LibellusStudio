@@ -4,7 +4,7 @@ import {cp,mkdir,readFile,writeFile,rm,readdir,rename,access} from "node:fs/prom
 import {createHash} from "node:crypto";
 import {Resvg} from "@resvg/resvg-js";
 import {patchActualText} from "./patch-pdfjs-actualtext.mjs";
-const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=clientWord?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=clientWord?"1.0.2-beta.4":"1.0.3";
+const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=clientWord?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=clientWord?"1.0.2-beta.5":"1.0.3";
 await rm(root,{recursive:true,force:true});await cp("studio",root,{recursive:true});
 await cp("dist/assets/"+stable.build+"/vendor",root+"/vendor",{recursive:true});
 // Preserve the pinned upstream reader everywhere except this Studio worker.

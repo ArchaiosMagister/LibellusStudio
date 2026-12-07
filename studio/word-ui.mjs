@@ -3,7 +3,7 @@ import {unzipSync,zipSync} from "./vendor/fflate.mjs";
 import {inspectWord,prepareWord,actionFor,countWideTables,isA5Points,BOOKLET_OPTIONS,WORD_COMPARISONS,canCompareWord} from "./word-core.mjs";
 import {generate,geometry,makePlan} from "./pdf.mjs";
 import {embeddingFlags} from "./fonts.mjs";
-import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,importWordPackage,convertWordBytes} from "./word-runtime.mjs";
+import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,importWordPackage,convertWordBytes,withWordWorker} from "./word-runtime.mjs";
 const $=id=>document.getElementById(id);
 const labels={"a4-portrait":"A4 vertical","a5-portrait":"A5 vertical","a4-landscape":"A4 horizontal","a5-landscape":"A5 horizontal","mixed":"Tamaños u orientaciones mixtos","other":"Otro formato","unknown":"Tamaño no declarado"};
 const mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -155,26 +155,30 @@ async function ensureWordEngine(token,signal){
     }
 
 }
-async function convertPrepared(p,token,signal){
-    const pdf=await convertWordBytes(p.bytes,{
-      fonts:fonts.map(({filename,data})=>({filename,data})),signal,
-      onProgress:i=>{
-        if(token!==epoch||!Number.isFinite(i.percent))return;
-        status((i.operation==="init"?"Iniciando motor Word: ":"Convirtiendo Word: ")+Math.round(i.percent)+" %");
-      },
-      onState:({stage,attempt,graceful})=>{
-        if(token!==epoch)return;
-        if(stage==="init")status("Iniciando motor local de Word"+(attempt===2?" (segundo intento)":"")+"…");
-        else if(stage==="convert")status("Convirtiendo a PDF…");
-        else if(stage==="retry"){console.info("Libellus Word: reintento de inicialización");status("Reiniciando el motor tras un bloqueo de arranque…");}
-        else if(stage==="dispose")status("Cerrando motor Word y liberando memoria…");
-        else if(stage==="disposed")console.info("Libellus Word: cierre "+(graceful?"confirmado":"forzado"));
-      }
-    });
-    assertCurrent(token);return pdf;
+function wordWorkerOptions(token,signal){
+  return {
+    fonts:fonts.map(({filename,data})=>({filename,data})),signal,
+    onProgress:i=>{
+      if(token!==epoch||!Number.isFinite(i.percent))return;
+      status((i.operation==="init"?"Iniciando motor Word: ":"Convirtiendo Word: ")+Math.round(i.percent)+" %");
+    },
+    onState:({stage,attempt,drained})=>{
+      if(token!==epoch)return;
+      if(stage==="init")status("Iniciando motor local de Word"+(attempt===2?" (segundo intento)":"")+"…");
+      else if(stage==="convert")status("Convirtiendo a PDF…");
+      else if(stage==="retry"){console.info("Libellus Word: reintento de inicialización");status("Reiniciando el motor tras un bloqueo de arranque…");}
+      else if(stage==="dispose")status("Finalizando operaciones y liberando memoria…");
+      else if(stage==="disposed")console.info("Libellus Word: cierre "+(drained?"cola confirmada":"sin confirmación"));
+    }
+  };
 }
-// Process the three layouts sequentially, releasing the heavy converter
-// before auditing/embedding each PDF. Never retain three PDFDocument trees.
+async function convertPrepared(p,token,signal){
+  const pdf=await convertWordBytes(p.bytes,wordWorkerOptions(token,signal));
+  assertCurrent(token);return pdf;
+}
+// Use one initialized converter per bounded group of raw PDF blobs.
+// Release it before parsing/auditing/imposing. Never keep multiple live PDF
+// document trees or start three native engines for a small comparison.
 function compareLink(entry,key,bytes,filename){
   const blob=bytes instanceof Blob?bytes:new Blob([bytes],{type:"application/pdf"});
   const url=URL.createObjectURL(blob);urls.push(url);
@@ -228,23 +232,54 @@ function comparisonStatus(){
 async function runComparison(token,signal){
   if(!info||!canCompareWord(info.kind))throw Error("La comparación requiere un DOCX A4 vertical.");
   await ensureWordEngine(token,signal);assertCurrent(token);
-  for(const [i,preset] of WORD_COMPARISONS.entries()){
-    assertCurrent(token);stagePrefix=(i+1)+"/3 · "+preset.label+" — ";
-    const entry=compareRow(preset);
+  const entries=WORD_COMPARISONS.map(compareRow),budget=64*1024*1024;
+  let next=0;
+  function select(entry){
+    stagePrefix=(entries.indexOf(entry)+1)+"/3 · "+entry.preset.label+" — ";
+  }
+  function failed(entry,e){
+    entry.error=String(e.message||e);entry.note.textContent="No se pudo completar esta versión: "+entry.error;
+  }
+  while(next<entries.length){
+    const group=[];let size=0;
     try{
-      status("Preparando DOCX…");
-      const p=await prepared(preset.mode,preset.margins);assertCurrent(token);
-      const raw=await convertPrepared(p,token,signal);
-      const result=await buildReading(raw,p.action,token);
-      entry.pages=result.doc.getPageCount();
-      compareLink(entry,"reading",result.reading,base+"_"+preset.id+"_lectura_A5.pdf");
-      entry.warnings=await readingWarnings(result,p.action,preset.margins,token);
-      if(entry.warnings.length){
-        entry.note.textContent=entry.pages+" páginas A5 · requiere revisión. "+entry.warnings.join(" ");
-      }else await imposeComparison(entry,result.doc,result.plan,token);
+      select(entries[next]);
+      await withWordWorker(async session=>{
+        while(next<entries.length&&size<budget&&session.isReady()){
+          assertCurrent(token);
+          const entry=entries[next++],preset=entry.preset;select(entry);
+          try{
+            status("Preparando DOCX…");
+            const p=await prepared(preset.mode,preset.margins);assertCurrent(token);
+            const bytes=await session.convert(p.bytes);assertCurrent(token);
+            if(bytes.byteLength>100*1024*1024)throw Error("El PDF supera 100 MiB.");
+            const raw=new Blob([bytes],{type:"application/pdf"});
+            group.push({entry,action:p.action,raw});size+=raw.size;
+            entry.note.textContent="PDF convertido; pendiente de verificar e imponer.";
+          }catch(e){assertCurrent(token);failed(entry,e);}
+        }
+      },wordWorkerOptions(token,signal));
     }catch(e){
-      assertCurrent(token);entry.error=String(e.message||e);entry.note.textContent="No se pudo completar esta versión: "+entry.error;
-      // Do not discard successful siblings or silently substitute another layout.
+      assertCurrent(token);
+      // The bounded initialization retries have failed. Do not retry the
+      // same native failure separately for every remaining variant.
+      while(next<entries.length)failed(entries[next++],e);
+    }
+    // A worker that died during a conversion will end the current group.
+    // Remaining layouts may use a fresh session; never repeat a DOCX export.
+    for(const item of group){
+      assertCurrent(token);
+      const {entry,action}=item,preset=entry.preset;select(entry);
+      try{
+        status("Preparando PDF de lectura…");
+        const raw=new Uint8Array(await item.raw.arrayBuffer());item.raw=null;
+        const result=await buildReading(raw,action,token);
+        entry.pages=result.doc.getPageCount();
+        compareLink(entry,"reading",result.reading,base+"_"+preset.id+"_lectura_A5.pdf");
+        entry.warnings=await readingWarnings(result,action,preset.margins,token);
+        if(entry.warnings.length)entry.note.textContent=entry.pages+" páginas A5 · requiere revisión. "+entry.warnings.join(" ");
+        else await imposeComparison(entry,result.doc,result.plan,token);
+      }catch(e){assertCurrent(token);failed(entry,e);}
     }
   }
   stagePrefix="";
