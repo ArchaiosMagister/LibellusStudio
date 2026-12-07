@@ -3,7 +3,7 @@ import {unzipSync,zipSync} from "./vendor/fflate.mjs";
 import {inspectWord,prepareWord,actionFor,countWideTables,isA5Points,BOOKLET_OPTIONS} from "./word-core.mjs";
 import {generate,geometry,makePlan} from "./pdf.mjs";
 import {embeddingFlags} from "./fonts.mjs";
-import {hasWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,createWordWorker} from "./word-runtime.mjs";
+import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,importWordPackage,createWordWorker} from "./word-runtime.mjs";
 const $=id=>document.getElementById(id);
 const labels={"a4-portrait":"A4 vertical","a5-portrait":"A5 vertical","a4-landscape":"A4 horizontal","a5-landscape":"A5 horizontal","mixed":"Tamaños u orientaciones mixtos","other":"Otro formato","unknown":"Tamaño no declarado"};
 const mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -61,14 +61,17 @@ function link(bytes,name,type){const url=URL.createObjectURL(new Blob([bytes],{t
 function update(){
   const mode=$("wordMode").value,wide=info?countWideTables(info,$("wordMargins").value):0,action=info?actionFor(info.kind,mode,wide):"choose",valid=!!info&&action!=="choose"&&!working;
   $("wordFile").disabled=working;$("wordMode").disabled=!info||working;$("wordMargins").disabled=!info||working||action!=="adapt";$("wordMarginsRow").hidden=action!=="adapt";
-  $("wordPrepare").disabled=!valid;$("wordPDF").disabled=!valid;$("wordConvert").disabled=!valid||!engineAvailable()||!!info?.unsafe?.length;
+  $("wordPrepare").disabled=!valid;$("wordPDF").disabled=!valid;$("wordConvert").disabled=!valid||!engineAvailable()||!!info?.unsafe?.length||(clientWordRuntime()&&!runtimeReady);
   $("wordActivate").hidden=!hasWordRuntime()||engineAvailable();
   $("wordActivate").disabled=working||!!info||!navigator.serviceWorker?.controller;
+  $("wordPackagePanel").hidden=!clientWordRuntime()||!engineAvailable()||runtimeReady;
+  $("wordPackage").disabled=working;
+  $("wordBetaLink").hidden=hasWordRuntime();
   $("wordFonts").disabled=working;
   $("wordCancel").hidden=!working;
   $("wordReview").hidden=!pendingReview;$("wordReview").disabled=working;
   fontSummary();
-  $("wordEngineInfo").textContent=engineAvailable()?(runtimeReady?"Motor Word guardado en este dispositivo.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"Conversión automática no incluida en esta compilación. Descarga el DOCX preparado, exporta a PDF e impórtalo aquí.";
+  $("wordEngineInfo").textContent=engineAvailable()?(runtimeReady?"Motor Word guardado en este dispositivo.":clientWordRuntime()?"Instala una vez el paquete original del motor. Después podrás convertir sin conexión.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"Conversión automática no incluida en esta compilación. Descarga el DOCX preparado, exporta a PDF e impórtalo aquí.";
   if(info?.unsafe?.length)$("wordEngineInfo").textContent+=" Conversión local bloqueada por "+info.unsafe.join(", ")+". Usa una copia sin vínculos externos u objetos incrustados.";
   $("wordDecision").textContent=!info?"":action==="adapt"?(wide?wide+" tabla(s) anchas: se intentará ajustar las columnas sin reducir el tamaño de letra. Pueden partirse palabras o tablas; revisa el resultado.":"Adaptar a A5 sin reducir tamaños de letra. Revisa saltos de página.") :action==="keep"?"Se conserva el DOCX A5 original, sin modificarlo. La fuente del conversor puede cambiar la paginación.":action==="scale"?"Se conserva el DOCX; el PDF se reduce proporcionalmente a A5.":wide?wide+" tabla(s) pueden desbordar el A5. Elige reducción proporcional para conservar la composición o adaptación para reajustar columnas.":"Elige una adaptación o reducción explícita.";
 }
@@ -123,10 +126,20 @@ async function run(fn,keepResults=false){
   try{await fn(token,task.signal);}catch(e){if(token===epoch)status("No se pudo completar: "+e.message);}
   finally{if(token===epoch){task=null;working=false;update();}}
 }
-export function closeWord(){++epoch;task?.abort();task=null;working=false;info=null;base="";fonts=[];$("wordFonts").value="";clearResults();$("wordFile").value="";$("wordPDF").value="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordDetected").textContent="";status("");update();}
+export function closeWord(){++epoch;task?.abort();task=null;working=false;info=null;base="";fonts=[];$("wordFonts").value="";$("wordPackage").value="";clearResults();$("wordFile").value="";$("wordPDF").value="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordDetected").textContent="";status("");update();}
 export function initWord(opts={}){
   activate=opts.activate;
   $("wordActivate").onclick=()=>{try{activate?.();}catch(e){status(e.message);}};
+  if(clientWordRuntime()){
+    $("wordPackageDownload").href="https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz";
+    $("wordPackage").onchange=e=>{
+      const file=e.target.files[0];e.target.value="";if(!file)return;
+      void run(async(token,signal)=>{
+        status("Verificando paquete original del motor…");
+        const saved=await importWordPackage(file,signal,i=>{if(token===epoch)status("Instalando motor local: recurso "+i.step+" de "+i.total+"…");});assertCurrent(token);runtimeReady=saved.ready;status("Motor instalado. Ya puedes seleccionar el DOCX.");
+      });
+    };
+  }
   navigator.serviceWorker?.addEventListener("controllerchange",()=>{if(!$("wordWorkspace").hidden)update();});
   $("wordCancel").onclick=()=>{++epoch;task?.abort();task=null;working=false;clearResults();status("Operación cancelada.");update();};
   $("wordFonts").onchange=e=>{const files=Array.from(e.target.files);void run(async token=>{try{const next=await loadFonts(files);assertCurrent(token);fonts=next;status("");}catch(e){if(token===epoch){fonts=[];$("wordFonts").value="";}throw e;}});};

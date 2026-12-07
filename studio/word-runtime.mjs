@@ -1,6 +1,7 @@
 // Pinned upstream classic-worker protocol (2.7.2). No external network or
 // dependency on the converter's unbounded/private promise implementation.
 const ROOT=new URL("./vendor/word/",import.meta.url);
+export function clientWordRuntime(){return document.documentElement.dataset.wordDelivery==="local-package";}
 export function hasWordRuntime(){return document.documentElement.dataset.wordEngine==="2.7.2";}
 export function isolatedWordRuntime(){return hasWordRuntime()&&globalThis.crossOriginIsolated===true&&typeof SharedArrayBuffer!=="undefined"&&!!navigator.serviceWorker?.controller;}
 async function cacheStatus(signal){
@@ -21,6 +22,7 @@ export async function cacheWordRuntime(signal,progress=()=>{}){
   if(manifest.version!=="2.7.2"||!Array.isArray(manifest.files)||manifest.files.length!==5)throw Error("Inventario del motor Word no válido.");
   let state=await cacheStatus(signal);if(state.hash!==manifest.hash)throw Error("El motor y la PWA pertenecen a compilaciones distintas. Actualiza la aplicación.");
   if(state.ready)return state;
+  if(clientWordRuntime())throw Error("Instala primero el paquete original de Word.");
   for(const [i,file] of manifest.files.entries()){
     if(!/^(?:dist\/browser\.worker\.global\.js|wasm\/soffice(?:\.worker)?\.(?:js|wasm|data))$/.test(file.path))throw Error("Ruta del motor no válida.");
     progress({step:i+1,total:manifest.files.length,path:file.path});
@@ -33,6 +35,16 @@ export async function cacheWordRuntime(signal,progress=()=>{}){
   state=await cacheStatus(signal);
   if(!state.ready||state.hash!==manifest.hash)throw Error("La caché del motor está incompleta. No se iniciará la conversión.");
   return state;
+}
+export async function importWordPackage(file,signal,progress){
+  if(!clientWordRuntime()||!isolatedWordRuntime())throw Error("Activa primero el motor local.");
+  const manifest=await (await fetch(new URL("runtime.json",ROOT),{signal})).json(),reg=await navigator.serviceWorker.getRegistration();
+  if(!reg||new URL(reg.scope).href!==new URL("./",location.href).href)throw Error("La instalación de Word no está controlada por su PWA.");
+  const state=await cacheStatus(signal);if(state.hash!==manifest.hash)throw Error("Actualiza la PWA antes de instalar el paquete.");
+  const {installWordPackage}=await import("./word-package.mjs");
+  await installWordPackage(file,manifest,reg.scope,signal,progress);
+  const saved=await cacheStatus(signal);if(!saved.ready||saved.hash!==manifest.hash)throw Error("No se pudo completar el almacenamiento local.");
+  return saved;
 }
 export function createWordWorker(fonts=[],onProgress=()=>{}){
   const worker=new Worker(new URL("dist/browser.worker.global.js",ROOT)),pending=new Map();

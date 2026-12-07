@@ -8,12 +8,12 @@ import {execFileSync} from "node:child_process";
 import {chromium,webkit} from "playwright";
 import {PDFDocument} from "pdf-lib";
 import {zipSync} from "fflate";
-const root=resolve("dist-studio"),qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
+const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=resolve(clientWord?"dist-word-beta":"dist-studio"),prefix=clientWord?"/LibellusStudio/word-beta/":"/LibellusStudio/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
 const types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".json":"application/json",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".data":"application/octet-stream",".otf":"font/otf"};
 const reqs=[];
 const server=createServer(async(req,res)=>{
   try{
-    const u=new URL(req.url,"http://localhost"),prefix="/LibellusStudio/";if(!u.pathname.startsWith(prefix)){res.writeHead(404).end();return;}
+    const u=new URL(req.url,"http://localhost");if(!u.pathname.startsWith(prefix)){res.writeHead(404).end();return;}
     const p=resolve(root,decodeURIComponent(u.pathname.slice(prefix.length))||"index.html");if(!p.startsWith(root+sep)){res.writeHead(403).end();return;}
     reqs.push(u.pathname);
     // Stream heavy responses; never buffer 140 MiB in the HTTP test server.
@@ -22,7 +22,7 @@ const server=createServer(async(req,res)=>{
   }catch{res.writeHead(404).end();}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
-const url="http://127.0.0.1:"+server.address().port+"/LibellusStudio/";
+const url="http://127.0.0.1:"+server.address().port+prefix;
 const w="http://schemas.openxmlformats.org/wordprocessingml/2006/main",r="http://schemas.openxmlformats.org/officeDocument/2006/relationships",p="http://schemas.openxmlformats.org/package/2006/relationships",ct="http://schemas.openxmlformats.org/package/2006/content-types",enc=s=>new TextEncoder().encode(s);
 function docx(a5){
   const para=(text,italic=false)=>'<w:p><w:r><w:rPr><w:rFonts w:ascii="TeX Gyre Pagella" w:hAnsi="TeX Gyre Pagella"/><w:sz w:val="24"/>'+(italic?'<w:i/>':'')+'</w:rPr><w:t>'+text+'</w:t></w:r></w:p>';
@@ -56,6 +56,17 @@ async function run(type,name){
       await Promise.all([page.waitForNavigation({timeout:120000}),page.locator("#wordActivate").click()]);
     }
     await page.waitForFunction(()=>crossOriginIsolated&&typeof SharedArrayBuffer!=="undefined"&&document.querySelector("#wordFile").onchange,{},{timeout:120000});
+    if(clientWord){
+      assert.ok(await page.locator("#wordPackagePanel").isVisible());
+      await page.locator("#wordPackage").setInputFiles({name:"invalid.tgz",mimeType:"application/gzip",buffer:Buffer.alloc(512)});
+      await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:30000});
+      assert.ok(await page.locator("#wordConvert").isDisabled());
+      const pack=JSON.parse(await readFile(".word-lab/pack.json","utf8"))[0];
+      await page.locator("#wordPackage").setInputFiles(resolve(".word-lab",pack.filename),{timeout:120000});
+      await page.waitForFunction(()=>document.querySelector("#wordEngineInfo").textContent.includes("guardado")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:240000});
+      assert.match(await page.locator("#wordEngineInfo").textContent(),/guardado/,await page.locator("#wordStatus").textContent());
+      assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,0,"The client package must not be served by Libellus");
+    }
     async function convert(a5,label){
       const fixture=docx(a5);
       await page.locator("#wordFonts").setInputFiles(fonts);
@@ -125,7 +136,7 @@ async function run(type,name){
       assert.ok(policy?.includes("'unsafe-eval'"));assert.ok(!policy.includes("'self'"));assert.ok(!policy.includes("*"));
       assert.match(policy,/connect-src [^;]*\/soffice\.wasm [^;]*\/soffice\.data;/);
     }
-    const heavy=reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length;assert.ok(heavy>=4);
+    const heavy=reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length;if(clientWord)assert.equal(heavy,0);else assert.ok(heavy>=4);
     await context.setOffline(true);
     await page.locator("#homeButton").click();await page.reload();
     await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);

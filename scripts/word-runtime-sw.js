@@ -29,6 +29,7 @@ function wordIsolation(response,request){
 async function wordAsset(request,f){
   const cache=await caches.open(WORD_RUNTIME_CACHE),key=wordKey(f),hit=await cache.match(key);
   if(hit)return hit;
+  if(WORD_RUNTIME.delivery==="local-package")return new Response("Instala el paquete original de Word.",{status:404});
   if(!wordInFlight.has(f.path)){
     const download=(async()=>{
       const res=await fetch(request.url,{cache:"no-cache",credentials:"same-origin",redirect:"error"});

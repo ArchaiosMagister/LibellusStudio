@@ -65,14 +65,9 @@ jobs:
           path: dist-studio/
           include-hidden-files: true
 
-      - name: Empaquetar exclusivamente Studio para Pages
-        if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist-studio/
   deploy:
     if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, word-runtime-lab]
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -81,11 +76,27 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: libellus-studio-preview
+          path: site
+      - uses: actions/download-artifact@v4
+        with:
+          name: libellus-word-beta
+          path: site/word-beta
+      - name: Confirmar que no se distribuye el motor externo
+        run: |
+          test -f site/index.html && test -f site/word-beta/index.html
+          test "$(find site/word-beta -path '*/vendor/word/*' -type f | wc -l)" -eq 2
+          test -f "$(find site/word-beta -path '*/vendor/word/runtime.json' -type f)"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/
       - id: deployment
         uses: actions/deploy-pages@v4
 
   word-runtime-lab:
-    if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.event_name == 'pull_request' && github.head_ref == 'feat/word-a-folleto'
+    if: github.repository == 'ArchaiosMagister/LibellusStudio' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -101,14 +112,16 @@ jobs:
           npm pack @matbee/libreoffice-converter@2.7.2 --ignore-scripts --pack-destination .word-lab --json > .word-lab/pack.json
           node --input-type=module -e 'import {createHash} from "node:crypto";import {readFileSync} from "node:fs";const p=JSON.parse(readFileSync(".word-lab/pack.json"))[0],expected="sha512-62S8uLiFvwbXiCu3IfkO1cDjTyZWUy5nlMsTrmj3l+G5zf5fQcgpvzfRDR9wId+bduarrv11ZDb8Olz5zj4zJA==";if(p.name!=="@matbee/libreoffice-converter"||p.version!=="2.7.2"||p.integrity!==expected||"sha512-"+createHash("sha512").update(readFileSync(".word-lab/"+p.filename)).digest("base64")!==expected)throw Error("Word npm package integrity mismatch");console.log(p.name,p.version,p.integrity)'
           tar -xzf ".word-lab/$(node -p "require('./.word-lab/pack.json')[0].filename")" -C .word-lab
-      - name: Compilación experimental (sin publicación)
-        run: npm run build:studio && node scripts/verify-studio-release.mjs && node --check dist-studio/sw.js
+      - name: Compilación beta con instalación local del paquete (sin redistribución)
+        run: npm run build:studio && node scripts/verify-studio-release.mjs && node --check dist-word-beta/sw.js
         env:
-          LIBELLUS_WORD_LAB: '1'
+          LIBELLUS_WORD_CLIENT: '1'
           LIBELLUS_WORD_DIR: .word-lab/package
       - run: npx playwright install --with-deps chromium webkit
       - name: Convertir DOCX de verdad, comprobar texto, tipografías, imposición y modo offline
         run: node scripts/word-runtime-browser-test.mjs
+        env:
+          LIBELLUS_WORD_CLIENT: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -116,3 +129,9 @@ jobs:
           path: .qa-word/
           include-hidden-files: true
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libellus-word-beta
+          path: dist-word-beta/
+          include-hidden-files: true
