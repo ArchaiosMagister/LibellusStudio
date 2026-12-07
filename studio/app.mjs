@@ -38,7 +38,7 @@ const renderer=()=>rendererPromise||(rendererPromise=import("./renderer.mjs").ca
 let conversionPromise;
 const conversion=()=>conversionPromise||(conversionPromise=import("./conversion.mjs").catch(e=>{conversionPromise=null;throw e;}));
 function selectionKey(){return model.pages.filter(p=>model.selected.has(p.id)).map(p=>p.id).join(",");}
-function clearDownloads(){resultSelection=null;for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
+function clearDownloads(){resultSelection=null;for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";$("conversionResult").removeAttribute("title");delete $("conversionResult").dataset.inputBytes;delete $("conversionResult").dataset.outputBytes;if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
 function download(bytes,name,type="application/pdf"){
   const blob=bytes instanceof Blob?bytes:new Blob([bytes],{type}),url=URL.createObjectURL(blob);
   urls.push(url);const row=element("div",undefined,"download"),a=element("a",name),view=element("a","Abrir");
@@ -428,6 +428,11 @@ function refreshConversion(){
 }
 function imageImportOptions(){return {paper:$("imagePaper").value,orientation:$("imageOrientation").value,dpi:Number($("imageDpi").value),margin:num("imageMargin")};}
 function sizeLabel(n){return n>=1024*1024?(n/(1024*1024)).toFixed(2)+" MiB":(n/1024).toFixed(1)+" KiB";}
+function reportCompressionSize(result,input,output){
+  if(output>input)throw Error("La compresión no puede aumentar el tamaño del documento.");
+  result.dataset.inputBytes=String(input);result.dataset.outputBytes=String(output);
+  result.title=input.toLocaleString("es-ES")+" bytes → "+output.toLocaleString("es-ES")+" bytes";
+}
 function rasterWarning(){return confirm("Esta operación convierte el PDF en imágenes. El texto dejará de ser seleccionable y se perderán enlaces, formularios y estructura. Los documentos abiertos no se modificarán. ¿Continuar?");}
 async function convertDocument(){
   if(busy)return;const pages=[...conversionPages()],kind=$("convertKind").value,mode=$("compressionMode").value;
@@ -451,11 +456,12 @@ async function convertDocument(){
       result.textContent=entries.length+" imágenes recuperadas"+(unsupported?" · "+unsupported+" objetos de imagen omitidos o incompatibles":"")+".";
     }else if(kind==="compress"&&mode==="vector"){
       const {bytes:output,changed,skipped}=await c.optimizePDF(window.PDFLib,bytes,$("compressionLevel").value,progress);
-      download(output,"Libellus_optimizado.pdf");
+      reportCompressionSize(result,bytes.length,output.length);download(output,"Libellus_optimizado.pdf");
       result.textContent=sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+" · "+changed+" JPEG recomprimidos · "+skipped+" no modificados."+(changed?"":" No se ha obtenido reducción adicional; se conserva el PDF organizado.");
     }else{
       const options=kind==="gray"?{dpi:Number($("convertDpi").value),quality:num("convertQuality")/100,gray:true}:{...PRESETS[$("compressionLevel").value],gray:false};
       const {bytes:output,limited}=await c.rasterPDF(window.PDFLib,bytes,options,progress);
+      if(kind==="compress")reportCompressionSize(result,bytes.length,Math.min(bytes.length,output.length));
       if(kind==="compress"&&output.length>=bytes.length){download(bytes,"Libellus_sin_rasterizar.pdf");result.textContent="La rasterización no reduce el peso ("+sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+"). Se conserva el PDF organizado sin rasterizar.";}
       else{download(output,kind==="gray"?"Libellus_grises.pdf":"Libellus_comprimido.pdf");result.textContent=sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+" · PDF rasterizado"+(limited?" · resolución limitada en "+limited+" páginas":"")+". El texto ya no es seleccionable.";}
     }

@@ -399,14 +399,18 @@ async function run(browserType,name){
     page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     await page.locator("#files").setInputFiles(mixedFile);await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===1);
     await page.locator("#convertKind").selectOption("compress");await page.locator("#compressionMode").selectOption("vector");await page.locator("#compressionLevel").selectOption("small");
-    await page.locator("#exportAll").click();await ready(1);const before=(await outputBytes()).length;
-    await page.locator("#convertRun").click();await ready(1);const compressed=await outputBytes();assert.ok(compressed.length<=before);
+    // A previous independent export is not a byte-exact baseline: its
+    // generated Info timestamps (and hence compressed xref offsets) differ.
+    // Test against the actual bytes fed to this invocation of the optimizer.
+    const compressionSizes=async()=>page.locator("#conversionResult").evaluate(el=>({input:Number(el.dataset.inputBytes),output:Number(el.dataset.outputBytes)}));
+    await page.locator("#convertRun").click();await ready(1);const compressed=await outputBytes(),sizes=await compressionSizes(),before=sizes.input;
+    assert.ok(Number.isSafeInteger(before)&&before>0);assert.equal(compressed.length,sizes.output);assert.ok(compressed.length<=before);
     const getOutputText=async()=>page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{return (await(await doc.getPage(1)).getTextContent()).items.map(x=>x.str||"").join(" ");}finally{await doc.destroy();}});
     assert.match(await getOutputText(),/Texto seleccionable de prueba/);
     const report=await page.locator("#conversionResult").innerText();assert.match(report,/JPEG recomprimidos/);
     console.log(name+": compresión conservadora "+before+" -> "+compressed.length+" bytes · "+report);
     await page.locator("#compressionMode").selectOption("raster");page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);
-    assert.ok((await outputBytes()).length<=before);
+    const rasterBytes=await outputBytes(),rasterSizes=await compressionSizes();assert.ok(Number.isSafeInteger(rasterSizes.input)&&rasterSizes.input>0);assert.equal(rasterBytes.length,rasterSizes.output);assert.ok(rasterBytes.length<=rasterSizes.input);
     const rasterName=await page.locator("#downloads a[download]").first().innerText();
     if(rasterName==="Libellus_comprimido.pdf")assert.equal((await getOutputText()).trim(),"");
     else{assert.equal(rasterName,"Libellus_sin_rasterizar.pdf");assert.match(await getOutputText(),/Texto seleccionable de prueba/);}
