@@ -80,3 +80,11 @@ test("la auditoría de presencia admite versalitas latinas sin degradar ligadura
   assert.deepEqual(missingGlyphs("æ œ ἄ ό ᾧ","AE OE α ο ω",true,options),[{glyph:"æ",missing:1},{glyph:"œ",missing:1},{glyph:"ἄ",missing:1},{glyph:"ό",missing:1},{glyph:"ᾧ",missing:1}]);
   assert.deepEqual(missingGlyphs("æ","Æ",true),[{glyph:"æ",missing:1}]);
 });
+
+test("la comparativa usa tres tratamientos distintos y no duplica documentos A5",async()=>{
+  const {WORD_COMPARISONS,canCompareWord}=await import("../studio/word-core.mjs");
+  assert.deepEqual(WORD_COMPARISONS.map(x=>[x.mode,x.margins]),[["scale","adapt"],["adapt","adapt"],["adapt","booklet"]]);
+  assert.equal(new Set(WORD_COMPARISONS.map(x=>x.id)).size,3);
+  assert.ok(canCompareWord("a4-portrait"));
+  for(const k of ["a5-portrait","a4-landscape","mixed","unknown"])assert.equal(canCompareWord(k),false);
+});

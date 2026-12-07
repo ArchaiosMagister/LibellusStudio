@@ -7,7 +7,7 @@ import {resolve,extname,sep} from "node:path";
 import {execFileSync} from "node:child_process";
 import {chromium,webkit} from "playwright";
 import {PDFDocument} from "pdf-lib";
-import {zipSync} from "fflate";
+import {zipSync,unzipSync} from "fflate";
 const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=resolve(clientWord?"dist-word-beta":"dist-studio"),prefix=clientWord?"/LibellusStudio/word-beta/":"/LibellusStudio/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
 const types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".json":"application/json",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".data":"application/octet-stream",".otf":"font/otf"};
 const reqs=[];
@@ -149,6 +149,30 @@ async function run(type,name){
     await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
     assert.ok(await page.evaluate(()=>crossOriginIsolated));
     await convert(false,"a4-offline");
+    // All three layouts from the very same A4 source, while still offline.
+    const beforeMode=await page.locator("#wordMode").inputValue(),beforeMargins=await page.locator("#wordMargins").inputValue();
+    await page.locator("#wordCompare").click();
+    await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.startsWith("3 de 3 versiones de lectura")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:420000});
+    assert.match(await page.locator("#wordStatus").textContent(),/3 de 3 versiones de lectura · 3 folletos A4/);
+    assert.equal(await page.locator("#wordMode").inputValue(),beforeMode);assert.equal(await page.locator("#wordMargins").inputValue(),beforeMargins);
+    const cards=page.locator("#wordComparisons [data-word-variant]");assert.equal(await cards.count(),3);
+    const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#wordCompareArchive a").click()]);
+    const zipPath=qa+"/"+name+"-comparativa.zip";await download.saveAs(zipPath);
+    const files=unzipSync(new Uint8Array(await readFile(zipPath))),keys=Object.keys(files);
+    assert.equal(keys.length,3);assert.ok(keys.every(k=>k.endsWith("_folleto_A4.pdf")));
+    for(const id of ["01_proporcional","02_adaptado_A5","03_margenes_folleto"]){
+      const filename=keys.find(k=>k.includes(id));assert.ok(filename);
+      const path=qa+"/"+name+"-"+filename;await writeFile(path,files[filename]);
+      const pdf=await PDFDocument.load(files[filename]);assert.equal(pdf.getPageCount(),2);
+      for(const p of pdf.getPages()){assert.ok(Math.abs(p.getWidth()-297*72/25.4)<2);assert.ok(Math.abs(p.getHeight()-210*72/25.4)<2);}
+      const text=execFileSync("pdftotext",["-layout",path,"-"],{encoding:"utf8"}).normalize("NFC");
+      for(const needle of ["Cæsar","prœlium","ἄνθρωπος","ἀγαθός","ῥυθμός"])assert.ok(text.includes(needle),id+" missing "+needle);
+      const card=page.locator('[data-word-variant="'+id+'"]');assert.equal(await card.locator("a").count(),2);
+    }
+    // Same text but distinct placement/scale: compare positioned word boxes.
+    const positions=keys.map(k=>execFileSync("pdftotext",["-bbox",qa+"/"+name+"-"+k,"-"],{encoding:"utf8"}).match(/<word xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">Cæsar<\/word>/)?.slice(1).map(Number));
+    assert.ok(positions.every(p=>p?.length===4));assert.equal(new Set(positions.map(p=>p.map(x=>x.toFixed(2)).join(","))).size,3);
+    console.log(name+": three distinct A4 booklet layouts in one offline ZIP");
     if(clientWord)assert.equal(downloads.length,1,"Offline conversion must not download the package again");
     assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
     assert.deepEqual(errors,[]);
