@@ -5,6 +5,7 @@ import {execFileSync} from "node:child_process";
 import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
 import {PDFDocument,rgb} from "pdf-lib";
+import {zipSync,unzipSync} from "fflate";
 const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
 const studioBuild=JSON.parse(await readFile(resolve(roots["/LibellusStudio/"],"build-info.json"),"utf8"));
 const upgradeId=studioBuild.build==="f".repeat(20)?"e".repeat(20):"f".repeat(20);
@@ -48,6 +49,44 @@ async function run(browserType,name){
     assert.ok(await page.evaluate(()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)>=44),"safe-area clearance");
     await page.setViewportSize({width:820,height:1180});
     await page.locator("#search").fill("extraer texto");assert.equal(await page.locator("[data-tool]:visible").count(),1);await page.locator("#search").clear();
+
+    // Real DOCX ZIP fixtures; both browser engines test detection and XML preservation.
+    const wordNs="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const xml=(s)=>new TextEncoder().encode(s);
+    const wordFixture=(width,height,first="")=>Buffer.from(zipSync({
+      "[Content_Types].xml":xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+      "word/document.xml":xml('<w:document xmlns:w="'+wordNs+'"><w:body>'+first+'<w:p><w:r><w:rPr><w:i/><w:sz w:val="22"/></w:rPr><w:t>prœlium · ἄνθρωπος</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="'+width+'" w:h="'+height+'"/><w:pgMar w:left="1701" w:right="1417" w:top="1417" w:bottom="1417"/></w:sectPr></w:body></w:document>'),
+      "word/styles.xml":xml('<w:styles xmlns:w="'+wordNs+'"/>')
+    }));
+    const wordFile=(buffer)=>({name:"fixture.docx",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer});
+    await page.locator('[data-tool="word"]').click();
+    await page.waitForFunction(()=>!document.querySelector("#wordWorkspace").hidden&&document.querySelector("#wordFile").onchange);
+    const a4=wordFixture(11906,16838),a5=wordFixture(8391,11906);
+    await page.locator("#wordFile").setInputFiles(wordFile(a4));
+    await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A4 vertical"));
+    await page.locator("#wordPrepare").click();
+    const [downloadWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+    const adapted=unzipSync(new Uint8Array(await readFile(await downloadWord.path())));
+    const adaptedXml=new TextDecoder().decode(adapted["word/document.xml"]);
+    assert.match(adaptedXml,/w:w="8391"/);assert.match(adaptedXml,/w:h="11906"/);assert.match(adaptedXml,/w:val="22"/);assert.match(adaptedXml,/prœlium · ἄνθρωπος/);
+    assert.deepEqual(adapted["word/styles.xml"],unzipSync(a4)["word/styles.xml"]);
+    await page.locator("#wordFile").setInputFiles(wordFile(a5));
+    await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A5 vertical"));
+    await page.locator("#wordPrepare").click();
+    const [downloadA5]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+    assert.deepEqual(await readFile(await downloadA5.path()),a5);
+    const source=await PDFDocument.create();for(let i=0;i<5;i++)source.addPage([148*72/25.4,210*72/25.4]).drawText("Page "+(i+1));
+    await page.locator("#wordPDF").setInputFiles({name:"reading.pdf",mimeType:"application/pdf",buffer:Buffer.from(await source.save())});
+    await page.waitForFunction(()=>document.querySelectorAll("#wordResults a").length===2);
+    const [booklet]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").nth(1).click()]);
+    const imposed=await PDFDocument.load(await readFile(await booklet.path()));assert.equal(imposed.getPageCount(),4);assert.ok(Math.abs(imposed.getPage(0).getWidth()-297*72/25.4)<.1);
+    assert.match(await page.locator("#wordStatus").textContent(),/3 blancos/);
+    const mixed=wordFixture(8391,11906,'<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p>');
+    await page.locator("#wordFile").setInputFiles(wordFile(mixed));
+    await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("mixtos"));
+    assert.ok(await page.locator("#wordPrepare").isDisabled());
+    await page.locator("#wordMode").selectOption("adapt");assert.ok(await page.locator("#wordPrepare").isEnabled());
+    await page.locator("#homeButton").click();
 
     const openFocused=async tool=>{
       if(await page.locator("#homeButton").isVisible())await page.locator("#homeButton").click();

@@ -788,7 +788,16 @@ function syncWorkspaceLayout(resetPanels=false){
   $("openWorkspaceNote").hidden=!model.pages.length;
   $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Al cambiar de herramienta se conservan las ediciones; las descargas pendientes se sustituyen.";
 }
+let wordModule=null,wordOpening=0;
+async function openWord(){
+  const token=++wordOpening;
+  $("home").hidden=true;$("workspace").hidden=true;$("wordWorkspace").hidden=false;$("homeButton").hidden=false;window.scrollTo(0,0);
+  try{
+    if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord();}
+  }catch(e){if(token===wordOpening)$("wordStatus").textContent="No se pudo abrir la herramienta: "+e.message;}
+}
 function openTool(tool){
+  if(tool==="word"){if(!busy)void openWord();return;}
   if(busy||!Object.hasOwn(TOOLS,tool)||tool==="protect"&&!qpdfAvailable)return;
   clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);
   // Result links belong to the tool that generated them. In particular, never
@@ -819,7 +828,7 @@ async function exportFiles(kind){
   }catch(e){status((urls.length?"Exportación parcial: ":"No se pudo exportar: ")+e.message);}finally{setBusy(false);}
 }
 for(const button of document.querySelectorAll("[data-tool]"))button.onclick=()=>openTool(button.dataset.tool);
-$("homeButton").onclick=()=>{if(busy)return;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
+$("homeButton").onclick=()=>{if(busy)return;++wordOpening;wordModule?.closeWord();$("wordWorkspace").hidden=true;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
 $("layoutToggle").onclick=()=>{if(busy)return;annotationEditor?.exitExpanded();setPrintExpanded(false);combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
 $("goOrganizer").onclick=()=>openTool("organize");
 $("goNumber").onclick=()=>openTool("number");$("goMetadata").onclick=()=>openTool("metadata");
