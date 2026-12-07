@@ -1,0 +1,155 @@
+// No private documents or proprietary fonts in CI. A genuine minimal OPC
+// document contains fields, a wide table, Latin ligatures and polytonic Greek.
+import assert from "node:assert/strict";
+import {createServer} from "node:http";
+import {readFile,mkdir,writeFile} from "node:fs/promises";
+import {resolve,extname,sep} from "node:path";
+import {execFileSync} from "node:child_process";
+import {chromium,webkit} from "playwright";
+import {PDFDocument} from "pdf-lib";
+import {zipSync} from "fflate";
+const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=resolve(clientWord?"dist-word-beta":"dist-studio"),prefix=clientWord?"/LibellusStudio/word-beta/":"/LibellusStudio/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
+const types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".json":"application/json",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".data":"application/octet-stream",".otf":"font/otf"};
+const reqs=[];
+const server=createServer(async(req,res)=>{
+  try{
+    const u=new URL(req.url,"http://localhost");if(!u.pathname.startsWith(prefix)){res.writeHead(404).end();return;}
+    const p=resolve(root,decodeURIComponent(u.pathname.slice(prefix.length))||"index.html");if(!p.startsWith(root+sep)){res.writeHead(403).end();return;}
+    reqs.push(u.pathname);
+    // Stream heavy responses; never buffer 140 MiB in the HTTP test server.
+    const {createReadStream}=await import("node:fs"),{stat}=await import("node:fs/promises"),s=await stat(p);
+    res.writeHead(200,{"Content-Type":types[extname(p)]||"application/octet-stream","Content-Length":s.size,"Cache-Control":"no-store"});createReadStream(p).on("error",()=>res.destroy()).pipe(res);
+  }catch{res.writeHead(404).end();}
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+const url="http://127.0.0.1:"+server.address().port+prefix;
+const w="http://schemas.openxmlformats.org/wordprocessingml/2006/main",r="http://schemas.openxmlformats.org/officeDocument/2006/relationships",p="http://schemas.openxmlformats.org/package/2006/relationships",ct="http://schemas.openxmlformats.org/package/2006/content-types",enc=s=>new TextEncoder().encode(s);
+function docx(a5){
+  const para=(text,italic=false)=>'<w:p><w:r><w:rPr><w:rFonts w:ascii="TeX Gyre Pagella" w:hAnsi="TeX Gyre Pagella"/><w:sz w:val="24"/>'+(italic?'<w:i/>':'')+'</w:rPr><w:t>'+text+'</w:t></w:r></w:p>';
+  const footer='<w:ftr xmlns:w="'+w+'"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> | </w:t></w:r><w:fldSimple w:instr="NUMPAGES"><w:r><w:t>2</w:t></w:r></w:fldSimple></w:p></w:ftr>';
+  const table='<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'+para("amaveramus",true)+'</w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>'+para("ἄνθρωπος")+'</w:tc></w:tr></w:tbl>';
+  return Buffer.from(zipSync({
+    "[Content_Types].xml":enc('<Types xmlns="'+ct+'"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>'),
+    "_rels/.rels":enc('<Relationships xmlns="'+p+'"><Relationship Id="rId1" Type="'+r+'/officeDocument" Target="word/document.xml"/></Relationships>'),
+    "word/_rels/document.xml.rels":enc('<Relationships xmlns="'+p+'"><Relationship Id="rId1" Type="'+r+'/footer" Target="footer1.xml"/></Relationships>'),
+    "word/footer1.xml":enc(footer),
+    "word/document.xml":enc('<w:document xmlns:w="'+w+'" xmlns:r="'+r+'"><w:body>'+para("Cæsar prœlium",true)+para("ἡ σοφία· λόγῳ, ῥυθμός, ᾧ.")+table+'<w:p><w:r><w:br w:type="page"/></w:r></w:p>'+para("Second page · puellæ · ἀγαθός")+'<w:sectPr><w:footerReference w:type="default" r:id="rId1"/><w:pgSz w:w="'+(a5?8391:11906)+'" w:h="'+(a5?11906:16838)+'"/><w:pgMar w:top="1134" w:bottom="1134" w:left="1134" w:right="1134" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>')
+  }));
+}
+const mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const fontDir="/usr/share/texmf/fonts/opentype/public/tex-gyre";
+const fonts=await Promise.all(["regular","italic","bold","bolditalic"].map(async style=>{const name="texgyrepagella-"+style+".otf";return {name,mimeType:"font/otf",buffer:await readFile(fontDir+"/"+name)};}));
+async function run(type,name){
+  reqs.length=0;
+  const browser=await type.launch({headless:true}),context=await browser.newContext({acceptDownloads:true}),page=await context.newPage(),errors=[];
+  page.on("pageerror",e=>{errors.push(e.message);console.log(name,"page error",e.message.slice(-1800));});
+  context.on("console",m=>console.log(name,m.type(),m.text().slice(0,2000)));
+  context.on("requestfailed",r=>console.log(name,"request failed",r.url(),r.failure()?.errorText));
+  context.on("response",r=>{if(r.status()>=400||/vendor\/word\/wasm\//.test(r.url()))console.log(name,"response",r.status(),r.url());});
+  page.on("worker",w=>console.log(name,"worker",w.url()));
+  try{
+    await page.goto(url);await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:120000});
+    assert.ok(!reqs.some(u=>/vendor\/word\/wasm\//.test(u)),"Word binaries fetched during normal PWA startup");
+    await page.locator('[data-tool="word"]').click();
+    await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
+    if(!await page.evaluate(()=>crossOriginIsolated)){
+      await Promise.all([page.waitForNavigation({timeout:120000}),page.locator("#wordActivate").click()]);
+    }
+    await page.waitForFunction(()=>crossOriginIsolated&&typeof SharedArrayBuffer!=="undefined"&&document.querySelector("#wordFile").onchange,{},{timeout:120000});
+    if(clientWord){
+      assert.ok(await page.locator("#wordPackagePanel").isVisible());
+      await page.locator("#wordPackage").setInputFiles({name:"invalid.tgz",mimeType:"application/gzip",buffer:Buffer.alloc(512)});
+      await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:30000});
+      assert.ok(await page.locator("#wordConvert").isDisabled());
+      const pack=JSON.parse(await readFile(".word-lab/pack.json","utf8"))[0];
+      await page.locator("#wordPackage").setInputFiles(resolve(".word-lab",pack.filename),{timeout:120000});
+      await page.waitForFunction(()=>document.querySelector("#wordEngineInfo").textContent.includes("guardado")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:240000});
+      assert.match(await page.locator("#wordEngineInfo").textContent(),/guardado/,await page.locator("#wordStatus").textContent());
+      assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,0,"The client package must not be served by Libellus");
+    }
+    async function convert(a5,label){
+      const fixture=docx(a5);
+      await page.locator("#wordFonts").setInputFiles(fonts);
+      await page.waitForFunction(()=>document.querySelector("#wordFontInfo").textContent.includes("4 archivo"));
+      await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
+      await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
+      await page.locator("#wordConvert").click();
+      const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
+      try{
+      await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[href]").length===2||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar")||!document.querySelector("#wordReview").hidden,{},{timeout:360000}).catch(async e=>{console.log(await page.locator("#wordStatus").textContent());throw e;});
+      }finally{clearInterval(statusTimer);}
+      const status=await page.locator("#wordStatus").textContent(),audit=await page.locator("#wordAudit").textContent();
+      // Always preserve the reading PDF and independent extraction diagnostics
+      // before asserting its quality. Never hide a Greek text mismatch.
+      const readingLink=page.locator("#wordResults a").first();
+      if(await readingLink.count()){
+        const [readingDownload]=await Promise.all([page.waitForEvent("download"),readingLink.click()]);
+        const readingPath=qa+"/"+name+"-"+label+"-diagnostic.pdf";await readingDownload.saveAs(readingPath);
+        const poppler=execFileSync("pdftotext",["-layout",readingPath,"-"],{encoding:"utf8"});
+        const pdfFonts=execFileSync("pdffonts",[readingPath],{encoding:"utf8"});
+        const pdfjs=await page.evaluate(async()=>{
+          const info=await (await fetch("./build-info.json")).json(),renderer=await import("./assets/"+info.build+"/renderer.mjs");
+          const link=document.querySelector("#wordResults a"),bytes=new Uint8Array(await (await fetch(link.href)).arrayBuffer()),doc=await renderer.openRendered(bytes);
+          try{const items=[];for(let i=1;i<=doc.numPages;i++){
+            const p=await doc.getPage(i),tc=await p.getTextContent({disableNormalization:true,includeMarkedContent:true});
+            items.push({page:i,items:tc.items.map(t=>({str:t.str,type:t.type,actualText:t.actualText,transform:t.transform,width:t.width,hasEOL:t.hasEOL,fontName:t.fontName}))});p.cleanup();
+          }return items;}finally{await doc.destroy();}
+        });
+        await writeFile(readingPath+".json",JSON.stringify({audit,poppler,pdfFonts,pdfjs},null,2));
+        console.log(name,label,"Poppler text",JSON.stringify(poppler),"Fonts",pdfFonts,"PDF.js text",JSON.stringify(pdfjs.map(p=>p.items.map(t=>t.str))));
+        execFileSync("pdftoppm",["-f","1","-l","1","-r","144","-png",readingPath,readingPath+"-page"]);
+      }
+      assert.equal(audit,"",name+" "+label+" audit "+audit);assert.ok(!status.startsWith("No se pudo completar"),status);
+      const n=await page.locator("#wordResults a").count();assert.equal(n,2,status);
+      for(const [i,kind] of ["reading","booklet"].entries()){
+        const [d]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").nth(i).click()]);
+        const path=qa+"/"+name+"-"+label+"-"+kind+".pdf";await d.saveAs(path);
+        const pdf=await PDFDocument.load(await readFile(path));
+        assert.equal(pdf.getPageCount(),2,kind+" page count");
+        for(const q of pdf.getPages()){assert.ok(Math.abs(q.getWidth()-(i?297:148)*72/25.4)<2);assert.ok(Math.abs(q.getHeight()-210*72/25.4)<2);}
+        const text=execFileSync("pdftotext",["-layout",path,"-"],{encoding:"utf8"}).normalize("NFC");
+        for(const needle of ["Cæsar","prœlium","ἄνθρωπος","ἀγαθός","ῥυθμός","amaveramus"])assert.ok(text.includes(needle),name+" "+label+" "+kind+" missing "+needle);
+        const pdfFonts=execFileSync("pdffonts",[path],{encoding:"utf8"});assert.match(pdfFonts,/Pagella-Regular/i);assert.match(pdfFonts,/Pagella-Italic/i);
+        const exactReport=await page.evaluate(async({data,expected})=>{
+          const build=await (await fetch("./build-info.json")).json(),{auditWordPDF}=await import("./assets/"+build.build+"/word-audit.mjs");
+          return auditWordPDF(new Uint8Array(data),expected);
+        },{data:Array.from(await readFile(path)),expected:"Cæsar prœlium ἡ σοφία· λόγῳ, ῥυθμός, ᾧ. amaveramus ἄνθρωπος Second page · puellæ · ἀγαθός"});
+        assert.deepEqual(exactReport.warnings,[],name+" "+kind+" "+JSON.stringify(exactReport));
+        assert.ok(exactReport.actualTextSpans>=4,"The ActualText regression must exercise real replacement spans.");
+        console.log(name,label,kind,"Greek audit",JSON.stringify(exactReport));
+        await writeFile(path+".txt",text+"\n"+pdfFonts);
+      }
+    }
+    await convert(true,"a5");
+    assert.ok(await page.locator("#wordEngineInfo").textContent().then(s=>s.includes("guardado")));
+    // Verify the live response policy: the exception is confined to the
+    // three pinned worker scripts. No origin-wide connections or eval in UI.
+    const policies=await page.evaluate(async()=>{
+      const info=await (await fetch("./build-info.json")).json(),base="./assets/"+info.build+"/vendor/word/";
+      const pageText=await (await fetch("./index.html")).text(),policy=new DOMParser().parseFromString(pageText,"text/html").querySelector('meta[http-equiv="Content-Security-Policy"]')?.content;
+      const worker=await fetch(base+"dist/browser.worker.global.js"),pthread=await fetch(base+"wasm/soffice.js"),app=await fetch("./assets/"+info.build+"/app.mjs");
+      return {page:policy,worker:worker.headers.get("Content-Security-Policy"),pthread:pthread.headers.get("Content-Security-Policy"),app:app.headers.get("Content-Security-Policy")};
+    });
+    assert.ok(policies.page&&!policies.page.includes("'unsafe-eval'"));
+    assert.ok(!policies.app?.includes("'unsafe-eval'"));
+    for(const policy of [policies.worker,policies.pthread]){
+      assert.ok(policy?.includes("'unsafe-eval'"));assert.ok(!policy.includes("'self'"));assert.ok(!policy.includes("*"));
+      assert.match(policy,/connect-src [^;]*\/soffice\.wasm [^;]*\/soffice\.data;/);
+    }
+    const heavy=reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length;if(clientWord)assert.equal(heavy,0);else assert.ok(heavy>=4);
+    await context.setOffline(true);
+    await page.locator("#homeButton").click();await page.reload();
+    await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
+    assert.ok(await page.evaluate(()=>crossOriginIsolated));
+    await convert(false,"a4-offline");
+    assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
+    assert.deepEqual(errors,[]);
+    console.log(name+": Word WASM direct conversion, real A5/A4 and offline verified");
+  }finally{console.log(name,"HTTP requests",reqs.filter(u=>u.includes("/vendor/word/")));await page.screenshot({path:qa+"/"+name+".png",fullPage:true}).catch(()=>{});await context.close();await browser.close();}
+}
+const failures=[];
+try{for(const [type,name] of [[chromium,"chromium"],[webkit,"webkit"]]){
+  try{await run(type,name);}catch(e){failures.push({name,error:String(e.stack||e)});console.error(name,String(e.stack||e));}
+}}
+finally{await new Promise(r=>server.close(r));}
+if(failures.length){await writeFile(qa+"/failures.json",JSON.stringify(failures,null,2));throw Error("Word laboratory failed: "+failures.map(f=>f.name).join(", "));}

@@ -38,7 +38,7 @@ const renderer=()=>rendererPromise||(rendererPromise=import("./renderer.mjs").ca
 let conversionPromise;
 const conversion=()=>conversionPromise||(conversionPromise=import("./conversion.mjs").catch(e=>{conversionPromise=null;throw e;}));
 function selectionKey(){return model.pages.filter(p=>model.selected.has(p.id)).map(p=>p.id).join(",");}
-function clearDownloads(){resultSelection=null;for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
+function clearDownloads(){resultSelection=null;for(const url of urls)URL.revokeObjectURL(url);urls=[];$("downloads").replaceChildren();$("resultPlaceholder").hidden=false;$("conversionResult").textContent="";$("conversionResult").removeAttribute("title");delete $("conversionResult").dataset.inputBytes;delete $("conversionResult").dataset.outputBytes;if(!ocrController){$("ocrResult").textContent="";$("ocrProgress").hidden=true;}if(!protectController)$("protectResult").textContent="";}
 function download(bytes,name,type="application/pdf"){
   const blob=bytes instanceof Blob?bytes:new Blob([bytes],{type}),url=URL.createObjectURL(blob);
   urls.push(url);const row=element("div",undefined,"download"),a=element("a",name),view=element("a","Abrir");
@@ -428,6 +428,11 @@ function refreshConversion(){
 }
 function imageImportOptions(){return {paper:$("imagePaper").value,orientation:$("imageOrientation").value,dpi:Number($("imageDpi").value),margin:num("imageMargin")};}
 function sizeLabel(n){return n>=1024*1024?(n/(1024*1024)).toFixed(2)+" MiB":(n/1024).toFixed(1)+" KiB";}
+function reportCompressionSize(result,input,output){
+  if(output>input)throw Error("La compresión no puede aumentar el tamaño del documento.");
+  result.dataset.inputBytes=String(input);result.dataset.outputBytes=String(output);
+  result.title=input.toLocaleString("es-ES")+" bytes → "+output.toLocaleString("es-ES")+" bytes";
+}
 function rasterWarning(){return confirm("Esta operación convierte el PDF en imágenes. El texto dejará de ser seleccionable y se perderán enlaces, formularios y estructura. Los documentos abiertos no se modificarán. ¿Continuar?");}
 async function convertDocument(){
   if(busy)return;const pages=[...conversionPages()],kind=$("convertKind").value,mode=$("compressionMode").value;
@@ -451,11 +456,12 @@ async function convertDocument(){
       result.textContent=entries.length+" imágenes recuperadas"+(unsupported?" · "+unsupported+" objetos de imagen omitidos o incompatibles":"")+".";
     }else if(kind==="compress"&&mode==="vector"){
       const {bytes:output,changed,skipped}=await c.optimizePDF(window.PDFLib,bytes,$("compressionLevel").value,progress);
-      download(output,"Libellus_optimizado.pdf");
+      reportCompressionSize(result,bytes.length,output.length);download(output,"Libellus_optimizado.pdf");
       result.textContent=sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+" · "+changed+" JPEG recomprimidos · "+skipped+" no modificados."+(changed?"":" No se ha obtenido reducción adicional; se conserva el PDF organizado.");
     }else{
       const options=kind==="gray"?{dpi:Number($("convertDpi").value),quality:num("convertQuality")/100,gray:true}:{...PRESETS[$("compressionLevel").value],gray:false};
       const {bytes:output,limited}=await c.rasterPDF(window.PDFLib,bytes,options,progress);
+      if(kind==="compress")reportCompressionSize(result,bytes.length,Math.min(bytes.length,output.length));
       if(kind==="compress"&&output.length>=bytes.length){download(bytes,"Libellus_sin_rasterizar.pdf");result.textContent="La rasterización no reduce el peso ("+sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+"). Se conserva el PDF organizado sin rasterizar.";}
       else{download(output,kind==="gray"?"Libellus_grises.pdf":"Libellus_comprimido.pdf");result.textContent=sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+" · PDF rasterizado"+(limited?" · resolución limitada en "+limited+" páginas":"")+". El texto ya no es seleccionable.";}
     }
@@ -788,7 +794,16 @@ function syncWorkspaceLayout(resetPanels=false){
   $("openWorkspaceNote").hidden=!model.pages.length;
   $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Al cambiar de herramienta se conservan las ediciones; las descargas pendientes se sustituyen.";
 }
+let wordModule=null,wordOpening=0;
+async function openWord(){
+  const token=++wordOpening;
+  $("home").hidden=true;$("workspace").hidden=true;$("wordWorkspace").hidden=false;$("homeButton").hidden=false;window.scrollTo(0,0);
+  try{
+    if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord({activate:()=>{if(busy||model.pages.length||sources.size||model.past.length||model.future.length)throw Error("Cierra los documentos PDF antes de activar el motor Word.");if(!navigator.serviceWorker?.controller)throw Error("La PWA aún no está controlada por su service worker.");const url=new URL(location.href);url.searchParams.set("word","1");allowUnload=true;location.replace(url);}});}
+  }catch(e){if(token===wordOpening)$("wordStatus").textContent="No se pudo abrir la herramienta: "+e.message;}
+}
 function openTool(tool){
+  if(tool==="word"){if(!busy)void openWord();return;}
   if(busy||!Object.hasOwn(TOOLS,tool)||tool==="protect"&&!qpdfAvailable)return;
   clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);
   // Result links belong to the tool that generated them. In particular, never
@@ -819,7 +834,7 @@ async function exportFiles(kind){
   }catch(e){status((urls.length?"Exportación parcial: ":"No se pudo exportar: ")+e.message);}finally{setBusy(false);}
 }
 for(const button of document.querySelectorAll("[data-tool]"))button.onclick=()=>openTool(button.dataset.tool);
-$("homeButton").onclick=()=>{if(busy)return;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
+$("homeButton").onclick=()=>{if(busy)return;++wordOpening;wordModule?.closeWord();$("wordWorkspace").hidden=true;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
 $("layoutToggle").onclick=()=>{if(busy)return;annotationEditor?.exitExpanded();setPrintExpanded(false);combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
 $("goOrganizer").onclick=()=>openTool("organize");
 $("goNumber").onclick=()=>openTool("number");$("goMetadata").onclick=()=>openTool("metadata");
@@ -921,7 +936,7 @@ $("profileApply").onclick=()=>{
 $("profileDelete").onclick=()=>{if(busy)return;const name=$("printProfile").value;if(name&&confirm("¿Eliminar el perfil "+name+"?"))try{saveProfiles(profiles.filter(p=>p.name!==name));$("profileName").value="";status("Perfil eliminado.");}catch(e){status(e.message);}};
 $("theme").onclick=()=>{appearance.theme=appearance.theme==="dark"?"light":"dark";applyAppearance();};$("accent").onchange=()=>{Object.assign(appearance,normalizeAccent($("accent").value,appearance.custom));applyAppearance();};$("customAccent").oninput=()=>{Object.assign(appearance,normalizeAccent("custom",$("customAccent").value));applyAppearance();};
 document.addEventListener("keydown",e=>{if(busy||$("workspace").hidden||["INPUT","SELECT","TEXTAREA"].includes(e.target?.tagName)||!(e.ctrlKey||e.metaKey))return;if(e.key.toLowerCase()==="z"){e.preventDefault();edit(()=>e.shiftKey?model.redo():model.undo(),true);}});
-window.addEventListener("beforeunload",e=>{if(!allowUnload&&(model.pages.length||sources.size)){e.preventDefault();e.returnValue="";}});
+window.addEventListener("beforeunload",e=>{if(!allowUnload&&(model.pages.length||sources.size||wordModule?.hasWordDocument()||wordModule?.isWordBusy())){e.preventDefault();e.returnValue="";}});
 function standalone(){return matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;}
 $("install").hidden=standalone();window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;});window.addEventListener("appinstalled",()=>{$("install").hidden=true;});
 $("install").onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null;}else status("En iOS: Compartir → Añadir a pantalla de inicio. En escritorio: menú del navegador.");};
@@ -964,7 +979,7 @@ if("serviceWorker"in navigator){
   navigator.serviceWorker.register("./sw.js",{scope:"./",updateViaCache:"none"}).then(r=>{reg=r;void checkOffline();}).catch(()=>{$("offlineStatus").textContent="No se pudo guardar la PWA sin conexión.";status("No se pudo activar el modo offline.");});
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkOffline();});
   $("update").onclick=async()=>{
-    if(busy||updateInFlight||reload)return;
+    if(busy||wordModule?.isWordBusy()||updateInFlight||reload)return;
     updateInFlight=true;$("update").disabled=true;
     try{
       if(!reg)throw Error("Actualización no disponible.");
@@ -976,9 +991,9 @@ if("serviceWorker"in navigator){
         w.addEventListener("statechange",done);done();
       });
       // A PDF operation may have started while downloading the update.
-      if(busy){status("Termina la operación actual antes de actualizar.");return;}
+      if(busy||wordModule?.isWordBusy()){status("Termina la operación actual antes de actualizar.");return;}
       if(updated||reg.waiting){
-        if((sources.size||model.pages.length)&&!confirm("Actualizar cerrará los documentos abiertos. ¿Continuar?"))return;
+        if((sources.size||model.pages.length||wordModule?.hasWordDocument())&&!confirm("Actualizar cerrará los documentos abiertos. ¿Continuar?"))return;
         // Freeze editing only after explicit confirmation; don't accept new
         // changes between activation and reload.
         if(updated){setBusy(true);allowUnload=true;location.reload();}
@@ -1017,3 +1032,6 @@ annotationEditor=createAnnotationEditor({
 document.querySelector('[data-tool="protect"]').hidden=!qpdfAvailable;
 applyAppearance();refresh();
 void savedFont().then(value=>{if(value&&!localFont){const bytes=new Uint8Array(value.bytes),info=inspectFont(bytes,window.fontkit,true);localFont={bytes,name:info.name,saved:true};refreshNumber();annotationEditor?.refresh();}}).catch(()=>{});
+
+// One-time return to Word after explicitly activating cross-origin isolation.
+if(new URLSearchParams(location.search).get("word")==="1"){const url=new URL(location.href);url.searchParams.delete("word");history.replaceState(null,"",url);void openWord();}

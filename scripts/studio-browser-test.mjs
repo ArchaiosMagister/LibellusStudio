@@ -4,7 +4,8 @@ import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {execFileSync} from "node:child_process";
 import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
-import {PDFDocument,rgb} from "pdf-lib";
+import {PDFDocument,PDFOperator,PDFName,PDFHexString,rgb} from "pdf-lib";
+import {zipSync,unzipSync} from "fflate";
 const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
 const studioBuild=JSON.parse(await readFile(resolve(roots["/LibellusStudio/"],"build-info.json"),"utf8"));
 const upgradeId=studioBuild.build==="f".repeat(20)?"e".repeat(20):"f".repeat(20);
@@ -48,6 +49,79 @@ async function run(browserType,name){
     assert.ok(await page.evaluate(()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)>=44),"safe-area clearance");
     await page.setViewportSize({width:820,height:1180});
     await page.locator("#search").fill("extraer texto");assert.equal(await page.locator("[data-tool]:visible").count(),1);await page.locator("#search").clear();
+
+    {
+    // Real regression for the PDF produced by LibreOffice: a glyph sequence
+    // with an explicit replacement /ActualText. No engine download required.
+    const semanticDoc=await PDFDocument.create(),semanticPage=semanticDoc.addPage([148*72/25.4,210*72/25.4]);
+    const marked=semanticDoc.context.obj({ActualText:PDFHexString.fromText("ό")});
+    semanticPage.pushOperators(PDFOperator.of("BDC",[PDFName.of("Span"),marked]));
+    semanticPage.drawText("o",{x:50,y:500,size:12});
+    semanticPage.pushOperators(PDFOperator.of("EMC"));
+    semanticPage.drawText("APPENDIX GRAMMATICÆ",{x:50,y:470,size:12});
+    const semanticBytes=Array.from(await semanticDoc.save());
+    const report=await page.evaluate(async data=>{
+      const build=await(await fetch("./build-info.json")).json(),base=new URL("./assets/"+build.build+"/",location.href);
+      const {auditWordPDF}=await import(new URL("word-audit.mjs",base).href);
+      return auditWordPDF(new Uint8Array(data),"ό Appendix grammaticæ");
+    },semanticBytes);
+    assert.deepEqual(report.warnings,[]);assert.equal(report.actualTextSpans,1);assert.equal(report.loss,0);
+    // Real DOCX ZIP fixtures; both browser engines test detection and XML preservation.
+    const wordNs="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const xml=(s)=>new TextEncoder().encode(s);
+    const wordFixture=(width,height,first="")=>Buffer.from(zipSync({
+      "[Content_Types].xml":xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+      "word/document.xml":xml('<w:document xmlns:w="'+wordNs+'"><w:body>'+first+'<w:p><w:r><w:rPr><w:i/><w:sz w:val="22"/></w:rPr><w:t>prœlium · ἄνθρωπος</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="'+width+'" w:h="'+height+'"/><w:pgMar w:left="1701" w:right="1417" w:top="1417" w:bottom="1417" w:header="709" w:footer="709"/></w:sectPr></w:body></w:document>'),
+      "word/styles.xml":xml('<w:styles xmlns:w="'+wordNs+'"/>')
+    }));
+    const wordFile=(buffer)=>({name:"fixture.docx",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer});
+    await page.locator('[data-tool="word"]').click();
+    await page.waitForFunction(()=>!document.querySelector("#wordWorkspace").hidden&&document.querySelector("#wordFile").onchange);
+    const a4=wordFixture(11906,16838),a5=wordFixture(8391,11906);
+    await page.locator("#wordFile").setInputFiles(wordFile(a4));
+    await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A4 vertical"));
+    await page.locator("#wordPrepare").click();
+    const [downloadWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+    const adapted=unzipSync(new Uint8Array(await readFile(await downloadWord.path())));
+    const adaptedXml=new TextDecoder().decode(adapted["word/document.xml"]);
+    assert.match(adaptedXml,/w:w="8391"/);assert.match(adaptedXml,/w:h="11906"/);assert.match(adaptedXml,/w:footer="709"/);assert.match(adaptedXml,/w:val="22"/);assert.match(adaptedXml,/prœlium · ἄνθρωπος/);
+    assert.deepEqual(adapted["word/styles.xml"],unzipSync(a4)["word/styles.xml"]);
+    await page.locator("#wordFile").setInputFiles(wordFile(a5));
+    await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A5 vertical"));
+    await page.locator("#wordPrepare").click();
+    const [downloadA5]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+    assert.deepEqual(await readFile(await downloadA5.path()),a5);
+    const source=await PDFDocument.create();for(let i=0;i<5;i++)source.addPage([148*72/25.4,210*72/25.4]).drawText("Page "+(i+1));
+    await page.locator("#wordPDF").setInputFiles({name:"reading.pdf",mimeType:"application/pdf",buffer:Buffer.from(await source.save())});
+    await page.waitForFunction(()=>document.querySelectorAll("#wordResults a").length===2);
+    const [booklet]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").nth(1).click()]);
+    const imposed=await PDFDocument.load(await readFile(await booklet.path()));assert.equal(imposed.getPageCount(),4);assert.ok(Math.abs(imposed.getPage(0).getWidth()-297*72/25.4)<.1);
+    assert.match(await page.locator("#wordStatus").textContent(),/3 blancos/);
+    const mixed=wordFixture(8391,11906,'<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p>');
+    await page.locator("#wordFile").setInputFiles(wordFile(mixed));
+    await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("mixtos"));
+    assert.ok(await page.locator("#wordPrepare").isDisabled());
+    await page.locator("#wordMode").selectOption("adapt");assert.ok(await page.locator("#wordPrepare").isEnabled());
+    // Wide fixed table: auto cannot silently clip; explicit adaptation changes widths.
+    const table='<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="8500"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4250"/><w:gridCol w:w="4250"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>amaveramus</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="4250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>ἄνθρωπος</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+    await page.locator("#wordFile").setInputFiles(wordFile(wordFixture(11906,16838,table)));
+    await page.waitForFunction(()=>document.querySelector("#wordDecision").textContent.includes("desbordar"));
+    assert.ok(await page.locator("#wordPrepare").isDisabled());
+    await page.locator("#wordMode").selectOption("adapt");
+    await page.locator("#wordPrepare").click();
+    const [adjustedWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+    const adjustedXml=new TextDecoder().decode(unzipSync(new Uint8Array(await readFile(await adjustedWord.path())))["word/document.xml"]);
+    assert.doesNotMatch(adjustedXml,/w:w="8500"/);assert.match(adjustedXml,/amaveramus/);assert.match(adjustedXml,/ἄνθρωπος/);
+    const impossible=table.replace("amaveramus","supercalifragilisticoespialidoso".repeat(12));
+    await page.locator("#wordFile").setInputFiles(wordFile(wordFixture(11906,16838,impossible)));
+    await page.waitForFunction(()=>document.querySelector("#wordDecision").textContent.includes("desbordar"));
+    await page.locator("#wordMode").selectOption("adapt");await page.locator("#wordMargins").selectOption("booklet");
+    await page.locator("#wordPrepare").click();
+    await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.includes("necesita aproximadamente"));
+    assert.equal(await page.locator("#wordResults a").count(),0);
+    await page.locator("#wordMode").selectOption("scale");assert.ok(await page.locator("#wordPrepare").isEnabled());
+    await page.locator("#homeButton").click();
+    }
 
     const openFocused=async tool=>{
       if(await page.locator("#homeButton").isVisible())await page.locator("#homeButton").click();
@@ -340,14 +414,18 @@ async function run(browserType,name){
     page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     await page.locator("#files").setInputFiles(mixedFile);await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===1);
     await page.locator("#convertKind").selectOption("compress");await page.locator("#compressionMode").selectOption("vector");await page.locator("#compressionLevel").selectOption("small");
-    await page.locator("#exportAll").click();await ready(1);const before=(await outputBytes()).length;
-    await page.locator("#convertRun").click();await ready(1);const compressed=await outputBytes();assert.ok(compressed.length<=before);
+    // A previous independent export is not a byte-exact baseline: its
+    // generated Info timestamps (and hence compressed xref offsets) differ.
+    // Test against the actual bytes fed to this invocation of the optimizer.
+    const compressionSizes=async()=>page.locator("#conversionResult").evaluate(el=>({input:Number(el.dataset.inputBytes),output:Number(el.dataset.outputBytes)}));
+    await page.locator("#convertRun").click();await ready(1);const compressed=await outputBytes(),sizes=await compressionSizes(),before=sizes.input;
+    assert.ok(Number.isSafeInteger(before)&&before>0);assert.equal(compressed.length,sizes.output);assert.ok(compressed.length<=before);
     const getOutputText=async()=>page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{return (await(await doc.getPage(1)).getTextContent()).items.map(x=>x.str||"").join(" ");}finally{await doc.destroy();}});
     assert.match(await getOutputText(),/Texto seleccionable de prueba/);
     const report=await page.locator("#conversionResult").innerText();assert.match(report,/JPEG recomprimidos/);
     console.log(name+": compresión conservadora "+before+" -> "+compressed.length+" bytes · "+report);
     await page.locator("#compressionMode").selectOption("raster");page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);
-    assert.ok((await outputBytes()).length<=before);
+    const rasterBytes=await outputBytes(),rasterSizes=await compressionSizes();assert.ok(Number.isSafeInteger(rasterSizes.input)&&rasterSizes.input>0);assert.equal(rasterBytes.length,rasterSizes.output);assert.ok(rasterBytes.length<=rasterSizes.input);
     const rasterName=await page.locator("#downloads a[download]").first().innerText();
     if(rasterName==="Libellus_comprimido.pdf")assert.equal((await getOutputText()).trim(),"");
     else{assert.equal(rasterName,"Libellus_sin_rasterizar.pdf");assert.match(await getOutputText(),/Texto seleccionable de prueba/);}
