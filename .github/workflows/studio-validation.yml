@@ -14,7 +14,12 @@ jobs:
   test:
     if: (github.repository == 'ArchaiosMagister/Libellus' && github.ref == 'refs/heads/feat/libellus-studio') || (github.repository == 'ArchaiosMagister/LibellusStudio' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main')))
     runs-on: ubuntu-latest
+    outputs:
+      preview_name: ${{ steps.preview-name.outputs.name }}
     steps:
+      - name: Identificar artefacto de compilación
+        id: preview-name
+        run: echo "name=libellus-studio-preview-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -57,7 +62,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: studio-render-fixtures
+          name: studio-render-fixtures-${{ github.run_attempt }}
           path: .qa-studio/
           include-hidden-files: true
       - run: npx playwright install --with-deps chromium webkit
@@ -65,52 +70,118 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: studio-ui-review
+          name: studio-ui-review-${{ github.run_attempt }}
           path: .qa-studio/ui/
           include-hidden-files: true
       - uses: actions/upload-artifact@v4
         with:
-          name: libellus-studio-preview
+          name: ${{ steps.preview-name.outputs.name }}
           path: dist-studio/
           include-hidden-files: true
 
-  deploy:
-    if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main'
+  package-pages:
+    if: github.repository == 'ArchaiosMagister/LibellusStudio' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main'))
     needs: [test, word-runtime-lab]
     runs-on: ubuntu-latest
+    outputs:
+      artifact_name: ${{ steps.pages-name.outputs.name }}
+      artifact_id: ${{ steps.upload-pages.outputs.artifact_id }}
+      build_info_sha256: ${{ steps.release-check.outputs.build_info_sha256 }}
+    steps:
+      - name: Identificar artefacto de Pages
+        id: pages-name
+        run: echo "name=github-pages-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.test.outputs.preview_name }}
+          path: site
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.word-runtime-lab.outputs.beta_name }}
+          path: site/word-beta
+      - name: Confirmar que no se distribuye el motor externo
+        id: release-check
+        run: |
+          test -f site/index.html && test -f site/word-beta/index.html
+          test "$(find site -path '*/vendor/word/*' -type f | wc -l)" -eq 4
+          test "$(find site -path '*/vendor/word/runtime.json' -type f | wc -l)" -eq 2
+          node -e 'const b=require("./site/build-info.json");if(b.version!=="1.1.0"||b.wordDelivery!=="local-package"||b.qpdf!=="12.4.3")throw Error("Stable release is incomplete")'
+          echo "build_info_sha256=$(sha256sum site/build-info.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload-pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          name: ${{ steps.pages-name.outputs.name }}
+          path: site/
+          retention-days: 7
+
+  deploy:
+    if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.ref == 'refs/heads/main'
+    needs: package-pages
+    runs-on: ubuntu-latest
     permissions:
+      actions: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: libellus-studio-preview
-          path: site
-      - uses: actions/download-artifact@v4
-        with:
-          name: libellus-word-beta
-          path: site/word-beta
-      - name: Confirmar que no se distribuye el motor externo
+      - name: Confirmar disponibilidad e identidad del artefacto
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.package-pages.outputs.artifact_name }}
+          ARTIFACT_ID: ${{ needs.package-pages.outputs.artifact_id }}
         run: |
-          test -f site/index.html && test -f site/word-beta/index.html
-          test "$(find site -path '*/vendor/word/*' -type f | wc -l)" -eq 4
-          test "$(find site -path '*/vendor/word/runtime.json' -type f | wc -l)" -eq 2
-          node -e 'const b=require("./site/build-info.json");if(b.version!=="1.1.0"||b.wordDelivery!=="local-package"||b.qpdf!=="12.4.3")throw Error("Stable release is incomplete")'
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site/
+          set -euo pipefail
+          test -n "$ARTIFACT_NAME"
+          test -n "$ARTIFACT_ID"
+          # The internal Actions artifact index can lag behind upload finalization.
+          # Separate jobs plus a grace period avoid the race in deploy-pages (#451).
+          sleep 60
+          for attempt in $(seq 1 12); do
+            if result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100&name=$ARTIFACT_NAME") &&
+               jq -e --arg name "$ARTIFACT_NAME" --arg id "$ARTIFACT_ID" '[.artifacts[] | select(.name == $name and .expired == false)] | length == 1 and .[0].id == ($id | tonumber)' <<< "$result" > /dev/null; then
+              echo "Artefacto validado: $ARTIFACT_NAME ($ARTIFACT_ID)"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::No se ha podido confirmar un artefacto de Pages único con la identidad esperada"
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.package-pages.outputs.artifact_name }}
+      - name: Verificar la publicación pública exacta
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED_SHA256: ${{ needs.package-pages.outputs.build_info_sha256 }}
+        run: |
+          set -euo pipefail
+          test -n "$PAGE_URL"
+          test -n "$EXPECTED_SHA256"
+          for attempt in $(seq 1 12); do
+            if curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "${PAGE_URL%/}/build-info.json?run=$GITHUB_RUN_ID&attempt=$GITHUB_RUN_ATTEMPT&check=$attempt" -o /tmp/libellus-build-info.json &&
+               test "$(sha256sum /tmp/libellus-build-info.json | cut -d ' ' -f1)" = "$EXPECTED_SHA256"; then
+              cat /tmp/libellus-build-info.json
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Pages no devuelve todavía la compilación exacta validada"
+          exit 1
 
   word-runtime-lab:
     if: github.repository == 'ArchaiosMagister/LibellusStudio' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main'))
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      beta_name: ${{ steps.beta-name.outputs.name }}
     steps:
+      - name: Identificar artefacto de compatibilidad
+        id: beta-name
+        run: echo "name=libellus-word-beta-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -119,7 +190,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils fonts-texgyre tesseract-ocr-spa tesseract-ocr-cat tesseract-ocr-lat tesseract-ocr-grc tesseract-ocr-ell tesseract-ocr-eng
       - uses: actions/download-artifact@v4
         with:
-          name: libellus-studio-preview
+          name: ${{ needs.test.outputs.preview_name }}
           path: dist-studio/
       - name: Verificar la compilación estable exacta
         run: node scripts/verify-studio-release.mjs && node --check dist-studio/sw.js
@@ -142,13 +213,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: word-runtime-lab-report
+          name: word-runtime-lab-report-${{ github.run_attempt }}
           path: .qa-word/
           include-hidden-files: true
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         with:
-          name: libellus-word-beta
+          name: ${{ steps.beta-name.outputs.name }}
           path: dist-word-beta/
           include-hidden-files: true
