@@ -87,6 +87,7 @@ jobs:
       artifact_name: ${{ steps.pages-name.outputs.name }}
       artifact_id: ${{ steps.upload-pages.outputs.artifact_id }}
       build_info_sha256: ${{ steps.release-check.outputs.build_info_sha256 }}
+      index_sha256: ${{ steps.release-check.outputs.index_sha256 }}
     steps:
       - name: Identificar artefacto de Pages
         id: pages-name
@@ -106,7 +107,10 @@ jobs:
           test "$(find site -path '*/vendor/word/*' -type f | wc -l)" -eq 4
           test "$(find site -path '*/vendor/word/runtime.json' -type f | wc -l)" -eq 2
           node -e 'const b=require("./site/build-info.json");if(b.version!=="1.1.0"||b.wordDelivery!=="local-package"||b.qpdf!=="12.4.3")throw Error("Stable release is incomplete")'
+          grep -Fq '<span id="studioVersion">Procesamiento local · Studio 1.1.0</span>' site/index.html
+          grep -Fq '<span id="studioVersion">Procesamiento local · Studio 1.1.0-compat.1</span>' site/word-beta/index.html
           echo "build_info_sha256=$(sha256sum site/build-info.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "index_sha256=$(sha256sum site/index.html | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - id: upload-pages
         uses: actions/upload-pages-artifact@v3
         with:
@@ -156,14 +160,20 @@ jobs:
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
           EXPECTED_SHA256: ${{ needs.package-pages.outputs.build_info_sha256 }}
+          EXPECTED_INDEX_SHA256: ${{ needs.package-pages.outputs.index_sha256 }}
         run: |
           set -euo pipefail
           test -n "$PAGE_URL"
           test -n "$EXPECTED_SHA256"
+          test -n "$EXPECTED_INDEX_SHA256"
           for attempt in $(seq 1 12); do
             if curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "${PAGE_URL%/}/build-info.json?run=$GITHUB_RUN_ID&attempt=$GITHUB_RUN_ATTEMPT&check=$attempt" -o /tmp/libellus-build-info.json &&
-               test "$(sha256sum /tmp/libellus-build-info.json | cut -d ' ' -f1)" = "$EXPECTED_SHA256"; then
+               test "$(sha256sum /tmp/libellus-build-info.json | cut -d ' ' -f1)" = "$EXPECTED_SHA256" &&
+               curl -fsSL --max-time 20 -H 'Cache-Control: no-cache' "${PAGE_URL%/}/?run=$GITHUB_RUN_ID&attempt=$GITHUB_RUN_ATTEMPT&check=$attempt" -o /tmp/libellus-index.html &&
+               test "$(sha256sum /tmp/libellus-index.html | cut -d ' ' -f1)" = "$EXPECTED_INDEX_SHA256" &&
+               grep -Fq '<span id="studioVersion">Procesamiento local · Studio 1.1.0</span>' /tmp/libellus-index.html; then
               cat /tmp/libellus-build-info.json
+              echo "HTML público y versión visible verificados"
               exit 0
             fi
             sleep 10

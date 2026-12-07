@@ -44,6 +44,7 @@ async function run(browserType,name){
   try{
     const stable=await context.newPage();await stable.goto(origin+"/Libellus/");await stable.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:90000});assert.equal(await stable.title(),"Libellus");
     await page.goto(url);assert.equal(await page.title(),"Libellus Studio");
+    assert.equal(await page.locator("#studioVersion").textContent(),"Procesamiento local · Studio "+studioBuild.version);
     if(studioBuild.wordDelivery==="local-package"){
       await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:120000});
       if(!await page.evaluate(()=>crossOriginIsolated))await page.reload();
@@ -498,7 +499,7 @@ async function run(browserType,name){
     const info=await page.evaluate(async()=>({manifest:await(await fetch("./manifest.webmanifest")).json(),scopes:(await navigator.serviceWorker.getRegistrations()).map(r=>r.scope),keys:await caches.keys(),bg:getComputedStyle(document.body).backgroundColor}));assert.equal(info.manifest.id,"./libellus-studio");assert.ok(info.scopes.includes(url)&&info.scopes.includes(origin+"/Libellus/"));assert.ok(info.keys.some(k=>k.startsWith("archaiosmagister-libellus-studio-")));assert.ok(info.keys.some(k=>k.startsWith("archaiosmagister-libellus-"+origin+"/Libellus/")));assert.equal(info.bg,"rgb(0, 0, 0)");
     await page.locator("#accent").selectOption("blue");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
-    await context.setOffline(true);await page.reload({waitUntil:"load"});assert.equal(await page.locator("#accent").inputValue(),"blue");await page.locator('[data-tool="organize"]').click();assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"focused");await page.locator("#layoutToggle").click();await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
+    await context.setOffline(true);await page.reload({waitUntil:"load"});assert.equal(await page.locator("#studioVersion").textContent(),"Procesamiento local · Studio "+studioBuild.version);assert.equal(await page.locator("#accent").inputValue(),"blue");await page.locator('[data-tool="organize"]').click();assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"focused");await page.locator("#layoutToggle").click();await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
     await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
     await page.locator("#bookletPanel > summary").click();await page.locator(".printer-profiles summary").click();assert.ok(await page.locator("#printProfile option").filter({hasText:"Aula"}).count());
     await page.locator("#conversionPanel > summary").click();await page.locator("#convertKind").selectOption("text");await page.locator("#convertRun").click();await ready(1);assert.match(await page.locator("#conversionResult").innerText(),/0 de 3 páginas/);
@@ -639,6 +640,7 @@ async function run(browserType,name){
     const accepted=page.waitForEvent("dialog").then(async d=>{assert.match(d.message(),/Actualizar cerrará/);await d.accept();});
     await page.locator("#update").click();await accepted;
     await page.locator("#qaUpgradeMarker").waitFor({timeout:90000});
+    assert.equal(await page.locator("#studioVersion").textContent(),"Procesamiento local · Studio "+studioBuild.version);
     assert.equal(await page.locator(".page-card").count(),0);
     await page.waitForFunction(()=>document.querySelector("#offlineStatus").textContent.includes("todos los recursos guardados"),{},{timeout:20000});
     await oldPage.waitForFunction(()=>document.querySelector("#update").textContent==="Recargar",{},{timeout:60000});
