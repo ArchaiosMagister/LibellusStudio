@@ -8,6 +8,10 @@ await rm(root,{recursive:true,force:true});await cp("studio",root,{recursive:tru
 await cp("dist/assets/"+stable.build+"/vendor",root+"/vendor",{recursive:true});
 await cp("node_modules/fflate/esm/browser.js",root+"/vendor/fflate.mjs");
 await cp("node_modules/fflate/LICENSE",root+"/vendor/LICENSE-fflate");
+for(const style of ["bold","italic","bolditalic"]){
+  const file="texgyrepagella-"+style+".otf";
+  await cp((process.env.LIBELLUS_PAGELLA_DIR||"/usr/share/texmf/fonts/opentype/public/tex-gyre")+"/"+file,root+"/vendor/fonts/"+file).catch(e=>{if(e.code!=="ENOENT")throw e;});
+}
 // Optional experimental runtime, provided separately from a pinned, vetted package.
 // No remote CDN and no change to default production or offline pre-cache.
 const wordDir=process.env.LIBELLUS_WORD_DIR;
@@ -77,7 +81,7 @@ await writeFile(root+"/.nojekyll","");
 async function all(dir,prefix=""){const result=[];for(const f of await readdir(dir,{withFileTypes:true})){const p=prefix+f.name;if(f.isDirectory())result.push(...await all(dir+"/"+f.name,p+"/"));else result.push(p);}return result;}
 const hash=createHash("sha256");for(const p of (await all(root)).sort()){hash.update(p);hash.update(await readFile(root+"/"+p));}hash.update(await readFile("scripts/build-studio.mjs"));hash.update(await readFile("src/sw.js"));if(wordRuntime)hash.update(await readFile("scripts/word-runtime-sw.js"));
 const id=hash.digest("hex").slice(0,20),asset="assets/"+id;await mkdir(root+"/"+asset,{recursive:true});
-for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-ui.mjs","word-runtime.mjs","word-audit.mjs","number-audit.mjs","style.css","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
+for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-tables.mjs","word-ui.mjs","word-runtime.mjs","word-audit.mjs","number-audit.mjs","style.css","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
 for(const p of ["icon.svg","icon-180.png","icon-192.png","icon-512.png","icon-maskable-512.png"])await cp(root+"/"+p,root+"/"+asset+"/"+p);
 let html=await readFile(root+"/index.html","utf8");
 const boot=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];if(!boot)throw Error("Missing early appearance bootstrap.");

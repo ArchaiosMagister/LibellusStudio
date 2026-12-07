@@ -7,15 +7,38 @@ import {hasWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,cr
 const $=id=>document.getElementById(id);
 const labels={"a4-portrait":"A4 vertical","a5-portrait":"A5 vertical","a4-landscape":"A4 horizontal","a5-landscape":"A5 horizontal","mixed":"Tamaños u orientaciones mixtos","other":"Otro formato","unknown":"Tamaño no declarado"};
 const mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-let info=null,base="",epoch=0,working=false,urls=[],fonts=[],runtimeReady=false,task=null,pendingReview=null,activate=null;
+let info=null,base="",epoch=0,working=false,urls=[],fonts=[],runtimeReady=false,task=null,pendingReview=null,activate=null,fallbackFaces=null;
+const palatino=name=>/^palatino(?: linotype)?$/i.test(name);
+function fontKey(family,style){return String(family).toLowerCase().trim()+"|"+(style.bold?"b":"")+(style.italic?"i":"");}
+function faceStyle(name){return {bold:/bold|negrita/i.test(name),italic:/italic|oblique|cursiva/i.test(name)};}
+async function tableMeasure(){
+  if(!fallbackFaces){
+    fallbackFaces=await Promise.all(["regular","bold","italic","bolditalic"].map(async s=>{
+      const r=await fetch(new URL("./vendor/fonts/texgyrepagella-"+s+".otf",import.meta.url));
+      if(!r.ok)throw Error("No se pudo cargar la fuente de medición.");
+      const face=window.fontkit.create(new Uint8Array(await r.arrayBuffer()));return [s,face];
+    })).then(x=>Object.fromEntries(x)).catch(()=>null);
+  }
+  const exact=new Map(fonts.map(f=>[fontKey(f.family,faceStyle(f.style)),window.fontkit.create(f.data)]));
+  const cache=new Map();
+  return (char,p)=>{
+    const key=fontKey(p.family,p)+"|"+char;let ratio=cache.get(key);
+    if(ratio===undefined){
+      const precise=exact.get(fontKey(p.family,p)),f=precise||fallbackFaces?.[(p.bold?"bold":"")+(p.italic?"italic":"")||"regular"];
+      if(!f||!f.hasGlyphForCodePoint(char.codePointAt(0)))return NaN;
+      ratio=f.glyphForCodePoint(char.codePointAt(0)).advanceWidth/f.unitsPerEm*(precise?1:1.04);cache.set(key,ratio);
+    }
+    return ratio*p.size*10;
+  };
+}
 const engineAvailable=isolatedWordRuntime;
 export const isWordBusy=()=>working;
 export const hasWordDocument=()=>!!info;
 function assertCurrent(token){if(token!==epoch||task?.signal.aborted)throw Error("Operación cancelada.");}
 function fontSummary(){
-  const declared=info?.fonts||[],palatino=declared.some(n=>/^palatino linotype$/i.test(n)),faces=fonts.filter(f=>/^palatino linotype$/i.test(f.family));
+  const declared=info?.fonts||[],usesPalatino=declared.some(palatino),faces=fonts.filter(f=>palatino(f.family));
   const msg=[declared.length?"Fuentes declaradas: "+declared.slice(0,6).join(", ")+(declared.length>6?"…":"")+".":"",fonts.length?fonts.length+" archivo(s) de fuente cargados.":"Sin fuentes locales añadidas."];
-  if(palatino&&faces.length<4)msg.push("Para reproducir Palatino Linotype, carga las cuatro variantes (normal, cursiva, negrita y negrita cursiva); si faltan, el motor puede sustituirlas.");
+  if(usesPalatino&&faces.length<4)msg.push("Para reproducir Palatino Linotype, carga las cuatro variantes (normal, cursiva, negrita y negrita cursiva); si faltan, el motor puede sustituirlas.");
   $("wordFontInfo").textContent=msg.filter(Boolean).join(" ");
 }
 async function loadFonts(files){
@@ -49,7 +72,12 @@ function update(){
   if(info?.unsafe?.length)$("wordEngineInfo").textContent+=" Conversión local bloqueada por "+info.unsafe.join(", ")+". Usa una copia sin vínculos externos u objetos incrustados.";
   $("wordDecision").textContent=!info?"":action==="adapt"?(wide?wide+" tabla(s) anchas: se intentará ajustar las columnas sin reducir el tamaño de letra. Pueden partirse palabras o tablas; revisa el resultado.":"Adaptar a A5 sin reducir tamaños de letra. Revisa saltos de página.") :action==="keep"?"Se conserva el DOCX A5 original, sin modificarlo. La fuente del conversor puede cambiar la paginación.":action==="scale"?"Se conserva el DOCX; el PDF se reduce proporcionalmente a A5.":wide?wide+" tabla(s) pueden desbordar el A5. Elige reducción proporcional para conservar la composición o adaptación para reajustar columnas.":"Elige una adaptación o reducción explícita.";
 }
-function prepared(){if(!info)throw Error("Selecciona un DOCX.");return prepareWord(info,$("wordMode").value,$("wordMargins").value,zipSync);}
+async function prepared(){
+  if(!info)throw Error("Selecciona un DOCX.");
+  const snapshot=info,mode=$("wordMode").value,margins=$("wordMargins").value,wide=countWideTables(snapshot,margins),action=actionFor(snapshot.kind,mode,wide);
+  const measure=action==="adapt"&&wide?await tableMeasure():undefined;
+  return prepareWord(snapshot,mode,margins,zipSync,globalThis.XMLSerializer,measure);
+}
 async function finishPdf(bytes,action,token,automatic=false){
   const pdf=window.PDFLib;if(!pdf)throw Error("Motor PDF no disponible.");
   if(bytes.length>100*1024*1024)throw Error("El PDF supera 100 MiB.");
@@ -70,7 +98,14 @@ async function finishPdf(bytes,action,token,automatic=false){
     const warnings=[...report.warnings];
     if(action==="adapt"&&countWideTables(info,$("wordMargins").value))warnings.push("Se ajustaron tablas: comprueba que las formas no se partan entre líneas.");
     if(action==="adapt"&&info.hasTOC)warnings.push("Comprueba que el índice refleja la nueva paginación.");
-    if(info.fonts.some(n=>/^palatino linotype$/i.test(n))&&fonts.filter(f=>/^palatino linotype$/i.test(f.family)).length<4)warnings.push("Palatino Linotype no está disponible en las cuatro variantes; puede haber sustitución.");
+    if(info.fonts.some(palatino)){
+      const names=new Set();
+      for(const [,o] of doc.context.enumerateIndirectObjects())if(o instanceof pdf.PDFDict){
+        const name=o.get(pdf.PDFName.of("BaseFont"));if(name instanceof pdf.PDFName)names.add(name.decodeText().replace(/^[A-Z]{6}\+/,""));
+      }
+      if(![...names].some(n=>/palatino/i.test(n)))warnings.push("El PDF no contiene una fuente Palatino identificable; posible sustitución.");
+      if(fonts.filter(f=>palatino(f.family)).length<4)warnings.push("No se han cargado las cuatro variantes de Palatino; comprueba cursivas y negritas.");
+    }
     if(warnings.length){
       $("wordAudit").textContent=warnings.join(" ");
       pendingReview={doc,plan,token};status("Revisa el PDF de lectura. Confirma la imposición solo si la maquetación es correcta.");return;
@@ -108,12 +143,12 @@ export function initWord(opts={}){
     });
   };
   for(const id of ["wordMode","wordMargins"])$(id).onchange=()=>{clearResults();$("wordPDF").value="";status("");update();};
-  $("wordPrepare").onclick=()=>void run(async()=>{const p=prepared();link(p.bytes,base+(p.action==="adapt"?"_A5":"_original")+".docx",mime);status("Descarga el DOCX y expórtalo a PDF sin activar el modo folleto. Luego importa el PDF de lectura.");});
+  $("wordPrepare").onclick=()=>void run(async token=>{const p=await prepared();assertCurrent(token);link(p.bytes,base+(p.action==="adapt"?"_A5":"_original")+".docx",mime);status("Descarga el DOCX y expórtalo a PDF sin activar el modo folleto. Luego importa el PDF de lectura.");});
   $("wordPDF").onchange=e=>{const file=e.target.files[0];e.target.value="";if(!file)return;void run(async token=>{if(file.size>100*1024*1024)throw Error("El PDF supera 100 MiB.");await finishPdf(new Uint8Array(await file.arrayBuffer()),actionFor(info.kind,$("wordMode").value,countWideTables(info,$("wordMargins").value)),token);});};
   $("wordConvert").onclick=()=>void run(async(token,signal)=>{
     if(!engineAvailable())throw Error("El motor local no está disponible.");
     if(info.unsafe.length)throw Error("El documento incluye vínculos u objetos no admitidos.");
-    const p=prepared();
+    const p=await prepared();assertCurrent(token);
     status("Comprobando los recursos locales de Word…");
     const saved=await cacheWordRuntime(signal,i=>{if(token===epoch)status("Guardando motor Word: recurso "+i.step+" de "+i.total+"…");});assertCurrent(token);
     runtimeReady=saved.ready;

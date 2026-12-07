@@ -1,3 +1,4 @@
+import {fitFixedTable} from "./word-tables.mjs";
 // DOCX page geometry: OOXML twips, never guessed from page orientation alone.
 export const A5 = Object.freeze({width:8391,height:11906});
 const A4={width:11906,height:16838}, TOLERANCE=57, LIMIT=40*1024*1024, EXPANDED=120*1024*1024;
@@ -27,10 +28,16 @@ const number=(n,ns,k)=>{const s=n?.getAttributeNS(ns,k);return s&&/^-?\d+$/.test
 const make=(doc,ns,name)=>doc.createElementNS(ns,"w:"+name);
 const put=(n,ns,key,value)=>n.setAttributeNS(ns,"w:"+key,String(value));
 // Work in twips. Match the available width after adapting page margins.
+function marginValue(value,key,factor,mode){
+  const scaled=Math.round(value*factor);
+  // 765 twips = 13.49 mm: explicit compact horizontal margins, never
+  // increase an already narrower margin and never change header/footer.
+  return mode==="booklet"&&["left","right"].includes(key)?Math.min(scaled,765):scaled;
+}
 export function tableBudget(width,left,right,gutter=0,marginMode="adapt",height=16838){
   if(![width,height,left,right,gutter].every(Number.isFinite)||width<=0||height<=0)return null;
-  const factor=marginMode==="adapt"?Math.min(1,A5.width/width,A5.height/height):1;
-  return A5.width-Math.round(left*factor)-Math.round(right*factor)-Math.round(gutter*factor);
+  const factor=marginMode==="keep"?1:Math.min(1,A5.width/width,A5.height/height);
+  return A5.width-marginValue(left,"left",factor,marginMode)-marginValue(right,"right",factor,marginMode)-marginValue(gutter,"gutter",factor,marginMode);
 }
 function availableFor(section,ns,marginMode){
   const m=section.node&&child(section.node,ns,"pgMar");
@@ -67,9 +74,9 @@ export function countWideTables(info,marginMode="adapt"){
   }
   return wide;
 }
-function fitWideTables(doc,body,ns,sections){
+function fitWideTables(doc,body,ns,sections,styles,measure){
   let adjusted=0;
-  for(const t of topTables(body,ns)){
+  for(const [i,t] of topTables(body,ns).entries()){
     const section=sectionOf(t,sections);if(!section||section.kind==="a5-portrait")continue;
     const m=section.node&&child(section.node,ns,"pgMar");
     if(!m)throw Error("Tabla con márgenes implícitos: elige reducción proporcional.");
@@ -79,11 +86,8 @@ function fitWideTables(doc,body,ns,sections){
     if(dims.width<=dims.target)continue;
     // Nested/floating tables require their own layout engine; never silently resize.
     if(t.getElementsByTagNameNS(ns,"tbl").length||child(child(t,ns,"tblPr"),ns,"tblpPr"))throw Error("Tabla anidada o flotante demasiado ancha: elige reducción proporcional.");
-    const ratio=dims.target/dims.width;
-    for(const [i,col] of dims.cols.entries())put(col,ns,"w",Math.max(1,Math.floor(dims.values[i]*ratio)));
-    const scale=e=>{if(e?.getAttributeNS(ns,"type")!=="dxa")return;const w=number(e,ns,"w");if(Number.isFinite(w)&&w>=0)put(e,ns,"w",w===0?0:Math.max(1,Math.floor(w*ratio)));};
-    scale(dims.tw);
-    for(const tag of ["tcW","wBefore","wAfter"])for(const e of t.getElementsByTagNameNS(ns,tag))scale(e);
+    const fit=fitFixedTable(t,ns,dims.values,dims.target,styles,measure);
+    if(!fit.widths)throw Error("La tabla "+(i+1)+" necesita aproximadamente "+(fit.minTotal/56.693).toFixed(1)+" mm y solo dispone de "+(dims.target/56.693).toFixed(1)+" mm. Prueba márgenes de folleto o reducción proporcional. No se reducirá la letra ni se partirán formas intencionadamente.");
     adjusted++;
   }
   return adjusted;
@@ -124,10 +128,10 @@ export function inspectWord(bytes,unzip,Parser=globalThis.DOMParser){
     const size=node&&child(node,ns,"pgSz"),width=number(size,ns,"w"),height=number(size,ns,"h");
     return {node,width,height,kind:paper(width,height)};
   });
-  const fonts=new Set();
+  const fonts=new Set(),styles=Object.hasOwn(entries,"word/styles.xml")?xml(entries["word/styles.xml"],Parser):null;
   for(const name of ["word/document.xml","word/styles.xml","word/fontTable.xml",...Object.keys(entries).filter(n=>/^word\/(?:header|footer)\d+\.xml$/i.test(n))]){
     if(!Object.hasOwn(entries,name))continue;
-    const part=name==="word/document.xml"?doc:xml(entries[name],Parser);
+    const part=name==="word/document.xml"?doc:name==="word/styles.xml"?styles:xml(entries[name],Parser);
     for(const node of part.getElementsByTagNameNS(ns,"rFonts"))for(const k of ["ascii","hAnsi","eastAsia","cs"]){
       const f=node.getAttributeNS(ns,k)?.trim();if(f&&f.length<=100)fonts.add(f);
     }
@@ -149,13 +153,13 @@ export function inspectWord(bytes,unzip,Parser=globalThis.DOMParser){
   if(Object.keys(entries).some(n=>/^word\/(?:embeddings|activeX)\//i.test(n))||body.getElementsByTagNameNS(ns,"altChunk").length)unsafe.push("objeto incrustado");
   const fieldCode=[...Array.from(body.getElementsByTagNameNS(ns,"instrText"),n=>n.textContent),...Array.from(body.getElementsByTagNameNS(ns,"fldSimple"),n=>n.getAttributeNS(ns,"instr")||"")].join(" ");
   if(/\b(?:INCLUDETEXT|INCLUDEPICTURE|DDEAUTO|DDE|LINK)\b/i.test(fieldCode))unsafe.push("campo vinculado");
-  return {bytes,entries,doc,ns,body,sections,kind:summarize(sections),fonts:[...fonts].sort(),content,unsafe:[...new Set(unsafe)],hasTOC:/\bTOC\b/i.test(fieldCode)};
+  return {bytes,entries,doc,ns,body,sections,kind:summarize(sections),styles,fonts:[...fonts].sort(),content,unsafe:[...new Set(unsafe)],hasTOC:/\bTOC\b/i.test(fieldCode)};
 }
-export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSerializer){
+export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSerializer,measure){
   const wide=countWideTables(info,marginMode),action=actionFor(info.kind,mode,wide);
   if(action==="choose")throw Error("Elige explícitamente cómo tratar este formato.");
   if(action!=="adapt")return {bytes:info.bytes,action};
-  if(!["adapt","keep"].includes(marginMode))throw Error("Opción de márgenes no válida.");
+  if(!["adapt","keep","booklet"].includes(marginMode))throw Error("Opción de márgenes no válida.");
   if(Object.keys(info.entries).some(n=>n.toLowerCase().startsWith("_xmlsignatures/")))throw Error("El documento está firmado: no se modificará su firma.");
   // Work on a copy: changing options twice must never scale the margins twice.
   const doc=info.doc.cloneNode(true),ns=info.ns,body=child(doc.documentElement,ns,"body");
@@ -172,11 +176,11 @@ export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSe
     }
     put(size,ns,"w",A5.width);put(size,ns,"h",A5.height);put(size,ns,"orient","portrait");size.removeAttributeNS(ns,"code");
     const margins=child(node,ns,"pgMar");
-    if(margins&&marginMode==="adapt"){
+    if(margins&&marginMode!=="keep"){
       const old=info.sections[i],factor=Number.isFinite(old?.width)&&old.width>0&&Number.isFinite(old.height)&&old.height>0?Math.min(1,A5.width/old.width,A5.height/old.height):Math.SQRT1_2;
       // Preserve physical header/footer positions, including a 12.5 mm footer.
       for(const key of ["top","bottom","left","right","gutter"]){
-        const value=number(margins,ns,key);if(Number.isFinite(value))put(margins,ns,key,Math.round(value*factor));
+        const value=number(margins,ns,key);if(Number.isFinite(value))put(margins,ns,key,marginValue(value,key,factor,marginMode));
       }
     }
     if(margins){
@@ -184,7 +188,7 @@ export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSe
       if((Number.isFinite(l)&&Number.isFinite(r)&&l+r+(Number.isFinite(g)?g:0)>=A5.width)||(Number.isFinite(t)&&Number.isFinite(b)&&Math.abs(t)+Math.abs(b)>=A5.height))throw Error("Los márgenes no dejan espacio suficiente en una sección A5.");
     }
   }
-  const adjustedTables=fitWideTables(doc,body,ns,nodes.map((node,i)=>({...info.sections[i],node})));
+  const adjustedTables=fitWideTables(doc,body,ns,nodes.map((node,i)=>({...info.sections[i],node})),info.styles,measure);
   const contents=new TextEncoder().encode(new Serializer().serializeToString(doc));
   const result=zip({...info.entries,"word/document.xml":contents},{level:3});
   return {bytes:result,action,adjustedTables};

@@ -97,6 +97,14 @@ async function run(browserType,name){
     const [adjustedWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
     const adjustedXml=new TextDecoder().decode(unzipSync(new Uint8Array(await readFile(await adjustedWord.path())))["word/document.xml"]);
     assert.doesNotMatch(adjustedXml,/w:w="8500"/);assert.match(adjustedXml,/amaveramus/);assert.match(adjustedXml,/ἄνθρωπος/);
+    const impossible=table.replace("amaveramus","supercalifragilisticoespialidoso".repeat(12));
+    await page.locator("#wordFile").setInputFiles(wordFile(wordFixture(11906,16838,impossible)));
+    await page.waitForFunction(()=>document.querySelector("#wordDecision").textContent.includes("desbordar"));
+    await page.locator("#wordMode").selectOption("adapt");await page.locator("#wordMargins").selectOption("booklet");
+    await page.locator("#wordPrepare").click();
+    await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.includes("necesita aproximadamente"));
+    assert.equal(await page.locator("#wordResults a").count(),0);
+    await page.locator("#wordMode").selectOption("scale");assert.ok(await page.locator("#wordPrepare").isEnabled());
     await page.locator("#homeButton").click();
     }
 
