@@ -22,7 +22,9 @@ if(info.qpdf){assert.equal(info.qpdf,"12.4.3");assert.ok(paths.has(asset+"vendor
 else assert.ok(html.includes('data-qpdf="unavailable"'));
 if(info.word){
   assert.ok(html.includes('data-word-engine="2.7.2"'));assert.ok(sw.includes("WORD_RUNTIME_STATUS"));
+  assert.ok(sw.includes("script-src "+'"+scripts+" '+"'unsafe-eval'"),"Word-only worker CSP exception missing.");
+  assert.ok(!sw.includes("connect-src 'self' blob: data:"),"Do not allow origin-wide Word network access.");
   const runtime=JSON.parse(await load(asset+"vendor/word/runtime.json"));assert.equal(runtime.hash,info.word);assert.equal(runtime.files.length,5);
   for(const f of runtime.files){const path=asset+"vendor/word/"+f.path;assert.ok(paths.has(path));const entry=manifest.files.find(x=>x.path===path);assert.equal(entry.sha256,f.sha256);assert.equal(entry.bytes,f.bytes);const precache=JSON.parse(sw.match(/const ASSETS=(\[[^\n]*\]);/)[1]);assert.ok(!precache.includes("./"+path),"Heavy Word resource must not be precached.");}
-}else assert.ok(html.includes('data-word-engine="unavailable"'));
+}else{assert.ok(html.includes('data-word-engine="unavailable"'));assert.ok(!sw.includes("'unsafe-eval'"));}
 console.log("Studio release inventory verified: "+manifest.files.length+" files, "+(total/1024/1024).toFixed(2)+" MiB, build "+info.build);

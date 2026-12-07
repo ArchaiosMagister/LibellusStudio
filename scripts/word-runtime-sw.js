@@ -14,10 +14,15 @@ function wordIsolation(response,request){
   if(word&&/\.(?:wasm|data)$/.test(word.path))return response;
   const headers=new Headers(response.headers);
   headers.set("Cross-Origin-Opener-Policy","same-origin");headers.set("Cross-Origin-Embedder-Policy","require-corp");headers.set("Cross-Origin-Resource-Policy","same-origin");
-  // A worker loaded from an external script gets its own CSP. No network
-  // access beyond this origin, no object/frame/plugin loading.
-  if(wordAssets.has(request.url)&&/\.js$/.test(new URL(request.url).pathname)){
-    headers.set("Content-Security-Policy","default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob: data:; worker-src 'self' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; object-src 'none'; base-uri 'none'");
+  // LibreOffice 2.7.2's generated Emscripten/Embind bindings compile JS
+  // internally (the browser reports EvalError under wasm-unsafe-eval alone).
+  // Permit this ONLY for the pinned Word worker entry points. No arbitrary
+  // same-origin JS or network endpoints are whitelisted in these workers.
+  if(word&&["dist/browser.worker.global.js","wasm/soffice.js","wasm/soffice.worker.js"].includes(word.path)){
+    const resource=path=>new URL(WORD_RUNTIME.base+path,SCOPE).href;
+    const scripts=["dist/browser.worker.global.js","wasm/soffice.js","wasm/soffice.worker.js"].map(resource).join(" ");
+    const binaries=["wasm/soffice.wasm","wasm/soffice.data"].map(resource).join(" ");
+    headers.set("Content-Security-Policy","default-src 'none'; script-src "+scripts+" 'unsafe-eval'; connect-src "+binaries+"; worker-src "+scripts+"; img-src data: blob:; font-src data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'");
   }
   return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }

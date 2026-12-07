@@ -42,7 +42,7 @@ const fonts=await Promise.all(["regular","italic","bold","bolditalic"].map(async
 async function run(type,name){
   reqs.length=0;
   const browser=await type.launch({headless:true}),context=await browser.newContext({acceptDownloads:true}),page=await context.newPage(),errors=[];
-  page.on("pageerror",e=>{errors.push(e.message);console.log(name,"page error",e.message);});
+  page.on("pageerror",e=>{errors.push(e.message);console.log(name,"page error",e.message.slice(-1800));});
   context.on("console",m=>console.log(name,m.type(),m.text().slice(0,2000)));
   context.on("requestfailed",r=>console.log(name,"request failed",r.url(),r.failure()?.errorText));
   context.on("response",r=>{if(r.status()>=400||/vendor\/word\/wasm\//.test(r.url()))console.log(name,"response",r.status(),r.url());});
@@ -84,6 +84,20 @@ async function run(type,name){
     }
     await convert(true,"a5");
     assert.ok(await page.locator("#wordEngineInfo").textContent().then(s=>s.includes("guardado")));
+    // Verify the live response policy: the exception is confined to the
+    // three pinned worker scripts. No origin-wide connections or eval in UI.
+    const policies=await page.evaluate(async()=>{
+      const info=await (await fetch("./build-info.json")).json(),base="./assets/"+info.build+"/vendor/word/";
+      const pageText=await (await fetch("./index.html")).text(),policy=new DOMParser().parseFromString(pageText,"text/html").querySelector('meta[http-equiv="Content-Security-Policy"]')?.content;
+      const worker=await fetch(base+"dist/browser.worker.global.js"),pthread=await fetch(base+"wasm/soffice.js"),app=await fetch("./assets/"+info.build+"/app.mjs");
+      return {page:policy,worker:worker.headers.get("Content-Security-Policy"),pthread:pthread.headers.get("Content-Security-Policy"),app:app.headers.get("Content-Security-Policy")};
+    });
+    assert.ok(policies.page&&!policies.page.includes("'unsafe-eval'"));
+    assert.ok(!policies.app?.includes("'unsafe-eval'"));
+    for(const policy of [policies.worker,policies.pthread]){
+      assert.ok(policy?.includes("'unsafe-eval'"));assert.ok(!policy.includes("'self'"));assert.ok(!policy.includes("*"));
+      assert.match(policy,/connect-src [^;]*\/soffice\.wasm [^;]*\/soffice\.data;/);
+    }
     const heavy=reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length;assert.ok(heavy>=4);
     await context.setOffline(true);
     await page.locator("#homeButton").click();await page.reload();
@@ -95,5 +109,9 @@ async function run(type,name){
     console.log(name+": Word WASM direct conversion, real A5/A4 and offline verified");
   }finally{console.log(name,"HTTP requests",reqs.filter(u=>u.includes("/vendor/word/")));await page.screenshot({path:qa+"/"+name+".png",fullPage:true}).catch(()=>{});await context.close();await browser.close();}
 }
-try{for(const [type,name] of [[chromium,"chromium"],[webkit,"webkit"]])await run(type,name);}
+const failures=[];
+try{for(const [type,name] of [[chromium,"chromium"],[webkit,"webkit"]]){
+  try{await run(type,name);}catch(e){failures.push({name,error:String(e.stack||e)});console.error(name,String(e.stack||e));}
+}}
 finally{await new Promise(r=>server.close(r));}
+if(failures.length){await writeFile(qa+"/failures.json",JSON.stringify(failures,null,2));throw Error("Word laboratory failed: "+failures.map(f=>f.name).join(", "));}
