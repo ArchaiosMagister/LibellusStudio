@@ -56,7 +56,7 @@ async function run(browserType,name){
     const xml=(s)=>new TextEncoder().encode(s);
     const wordFixture=(width,height,first="")=>Buffer.from(zipSync({
       "[Content_Types].xml":xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
-      "word/document.xml":xml('<w:document xmlns:w="'+wordNs+'"><w:body>'+first+'<w:p><w:r><w:rPr><w:i/><w:sz w:val="22"/></w:rPr><w:t>prœlium · ἄνθρωπος</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="'+width+'" w:h="'+height+'"/><w:pgMar w:left="1701" w:right="1417" w:top="1417" w:bottom="1417"/></w:sectPr></w:body></w:document>'),
+      "word/document.xml":xml('<w:document xmlns:w="'+wordNs+'"><w:body>'+first+'<w:p><w:r><w:rPr><w:i/><w:sz w:val="22"/></w:rPr><w:t>prœlium · ἄνθρωπος</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="'+width+'" w:h="'+height+'"/><w:pgMar w:left="1701" w:right="1417" w:top="1417" w:bottom="1417" w:header="709" w:footer="709"/></w:sectPr></w:body></w:document>'),
       "word/styles.xml":xml('<w:styles xmlns:w="'+wordNs+'"/>')
     }));
     const wordFile=(buffer)=>({name:"fixture.docx",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer});
@@ -69,7 +69,7 @@ async function run(browserType,name){
     const [downloadWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
     const adapted=unzipSync(new Uint8Array(await readFile(await downloadWord.path())));
     const adaptedXml=new TextDecoder().decode(adapted["word/document.xml"]);
-    assert.match(adaptedXml,/w:w="8391"/);assert.match(adaptedXml,/w:h="11906"/);assert.match(adaptedXml,/w:val="22"/);assert.match(adaptedXml,/prœlium · ἄνθρωπος/);
+    assert.match(adaptedXml,/w:w="8391"/);assert.match(adaptedXml,/w:h="11906"/);assert.match(adaptedXml,/w:footer="709"/);assert.match(adaptedXml,/w:val="22"/);assert.match(adaptedXml,/prœlium · ἄνθρωπος/);
     assert.deepEqual(adapted["word/styles.xml"],unzipSync(a4)["word/styles.xml"]);
     await page.locator("#wordFile").setInputFiles(wordFile(a5));
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A5 vertical"));

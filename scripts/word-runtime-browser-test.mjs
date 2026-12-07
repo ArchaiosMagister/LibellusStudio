@@ -57,7 +57,7 @@ async function run(type,name){
       await page.locator("#wordFonts").setInputFiles(fonts);
       await page.waitForFunction(()=>document.querySelector("#wordFontInfo").textContent.includes("4 archivo"));
       await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
-      await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes(a5?"A5 vertical":"A4 vertical"));
+      await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
       await page.locator("#wordConvert").click();
       await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[href]").length===2||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar")||!document.querySelector("#wordReview").hidden,{},{timeout:360000}).catch(async e=>{console.log(await page.locator("#wordStatus").textContent());throw e;});
       const status=await page.locator("#wordStatus").textContent(),audit=await page.locator("#wordAudit").textContent();
