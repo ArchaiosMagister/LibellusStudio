@@ -10,10 +10,14 @@ const wordKey=(f,scope=SCOPE)=>new Request(new URL("word-runtime-cache/"+WORD_RU
 const BETA_SCOPE=WORD_RUNTIME.reuseBeta?new URL("word-beta/",SCOPE).href:null;
 const BETA_CACHE=BETA_SCOPE?"archaiosmagister-libellus-word-runtime-"+BETA_SCOPE+"-"+WORD_RUNTIME.hash:null;
 function usableWordResponse(response,f){return !!response&&response.status===200&&Number(response.headers.get("Content-Length"))===f.bytes;}
+// Do not make a status reply depend on cancellation of a large cached body.
+// WebKit can resolve the cache match before its stream cancellation settles.
+function discardWordResponse(response){if(response?.body)void response.body.cancel().catch(()=>{});}
 async function cachedWordResource(cache,f){
   const own=await cache.match(wordKey(f));
   if(usableWordResponse(own,f))return own;
-  if(BETA_CACHE){const old=await caches.match(wordKey(f,BETA_SCOPE),{cacheName:BETA_CACHE});if(usableWordResponse(old,f))return old;}
+  discardWordResponse(own);
+  if(BETA_CACHE){const old=await caches.match(wordKey(f,BETA_SCOPE),{cacheName:BETA_CACHE});if(usableWordResponse(old,f))return old;discardWordResponse(old);}
   return null;
 }
 const wordInFlight=new Map();
@@ -61,7 +65,7 @@ self.addEventListener("message",event=>{
     try{
       const cache=await caches.open(WORD_RUNTIME_CACHE),missing=[];
       if(WORD_RUNTIME.delivery==="local-package"){
-        for(const f of WORD_RUNTIME.files){const hit=await cachedWordResource(cache,f);if(!hit)missing.push(f);else if(hit.body)await hit.body.cancel().catch(()=>{});}
+        for(const f of WORD_RUNTIME.files){const hit=await cachedWordResource(cache,f);if(!hit)missing.push(f);else discardWordResponse(hit);}
       }else{
         const keys=new Set((await cache.keys()).map(x=>x.url));for(const f of WORD_RUNTIME.files)if(!keys.has(wordKey(f).url))missing.push(f);
       }

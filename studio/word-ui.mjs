@@ -7,7 +7,7 @@ import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,c
 const $=id=>document.getElementById(id);
 const labels={"a4-portrait":"A4 vertical","a5-portrait":"A5 vertical","a4-landscape":"A4 horizontal","a5-landscape":"A5 horizontal","mixed":"Tamaños u orientaciones mixtos","other":"Otro formato","unknown":"Tamaño no declarado"};
 const mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-let info=null,base="",epoch=0,working=false,urls=[],fonts=[],runtimeReady=false,task=null,pendingReview=null,activate=null,fallbackFaces=null;
+let info=null,base="",epoch=0,working=false,urls=[],fonts=[],runtimeReady=null,runtimeChecking=false,runtimeCheckSerial=0,task=null,pendingReview=null,activate=null,fallbackFaces=null;
 let compareEntries=[],archiveURL=null,stagePrefix="";
 const palatino=name=>/^palatino(?: linotype)?$/i.test(name);
 function fontKey(family,style){return String(family).toLowerCase().trim()+"|"+(style.bold?"b":"")+(style.italic?"i":"");}
@@ -59,28 +59,41 @@ async function loadFonts(files){
 function status(t){$("wordStatus").textContent=t?stagePrefix+t:"";}
 function clearResults(){pendingReview=null;stagePrefix="";compareEntries=[];archiveURL=null;$("wordComparisons").replaceChildren();$("wordCompareArchive").replaceChildren();$("wordCompareReview").hidden=true;for(const url of urls)URL.revokeObjectURL(url);urls=[];$("wordResults").replaceChildren();$("wordPreviewLink").hidden=true;$("wordPreviewLink").removeAttribute("href");$("wordReview").hidden=true;$("wordAudit").textContent="";}
 function link(bytes,name,type){const url=URL.createObjectURL(new Blob([bytes],{type}));urls.push(url);const a=document.createElement("a");a.href=url;a.download=name;a.textContent=name;const row=document.createElement("div");row.className="download";row.append(a);$("wordResults").append(row);return url;}
+function applyRuntimeStatus(state){
+  runtimeReady=state?.known===true?state.ready===true:null;
+}
+export async function refreshWordRuntime(){
+  if(working)return;
+  const serial=++runtimeCheckSerial;
+  runtimeReady=null;runtimeChecking=engineAvailable();update();
+  if(!runtimeChecking)return;
+  const state=await wordRuntimeStatus();
+  if(serial!==runtimeCheckSerial)return;
+  applyRuntimeStatus(state);runtimeChecking=false;update();
+}
 function update(){
   const mode=$("wordMode").value,wide=info?countWideTables(info,$("wordMargins").value):0,action=info?actionFor(info.kind,mode,wide):"choose",valid=!!info&&action!=="choose"&&!working;
   $("wordFile").disabled=working||(clientWordRuntime()&&!engineAvailable()&&!$("wordManual").open);$("wordMode").disabled=!info||working;$("wordMargins").disabled=!info||working||action!=="adapt";$("wordMarginsRow").hidden=action!=="adapt";
-  $("wordPrepare").disabled=!valid;$("wordPDF").disabled=!valid;$("wordConvert").disabled=!valid||!engineAvailable()||!!info?.unsafe?.length;
+  $("wordPrepare").disabled=!valid;$("wordPDF").disabled=!valid;$("wordConvert").disabled=!valid||!engineAvailable()||runtimeChecking||!!info?.unsafe?.length;
   $("wordConvert").hidden=!hasWordRuntime();
   $("wordCompare").hidden=!hasWordRuntime();
-  $("wordCompare").disabled=!info||working||!engineAvailable()||!canCompareWord(info.kind)||!!info.unsafe.length;
+  $("wordCompare").disabled=!info||working||!engineAvailable()||runtimeChecking||!canCompareWord(info.kind)||!!info.unsafe.length;
   $("wordCompareHint").hidden=!hasWordRuntime()||!info;
   $("wordCompareHint").textContent=info&&canCompareWord(info.kind)?"Compara las tres maquetaciones A5 y descarga sus folletos juntos.":info?.kind==="a5-portrait"?"El documento ya es A5: se conserva intacto, sin generar copias equivalentes.":"La comparación está disponible para documentos A4 verticales.";
   $("wordCompareReview").hidden=!compareEntries.some(x=>x.reading&&!x.booklet&&x.warnings?.length);
   $("wordCompareReview").disabled=working;
-  $("wordConvert").textContent=clientWordRuntime()&&!runtimeReady?"Instalar motor y convertir":"Convertir y generar folleto";
+  $("wordWorkspace").dataset.wordRuntimeStatus=!engineAvailable()?"inactive":runtimeChecking?"checking":runtimeReady===true?"ready":runtimeReady===false?"missing":"unknown";
+  $("wordConvert").textContent=clientWordRuntime()?(runtimeChecking?"Comprobando motor…":runtimeReady===true?"Convertir y generar folleto":runtimeReady===false?"Instalar motor y convertir":"Comprobar motor y convertir"):"Convertir y generar folleto";
   $("wordActivate").hidden=!hasWordRuntime()||engineAvailable();
   $("wordActivate").disabled=working||!!info||!navigator.serviceWorker?.controller;
-  $("wordPackagePanel").hidden=!clientWordRuntime()||!engineAvailable()||runtimeReady;
-  $("wordPackage").disabled=working;
+  $("wordPackagePanel").hidden=!clientWordRuntime()||!engineAvailable()||runtimeChecking||runtimeReady===true;
+  $("wordPackage").disabled=working||runtimeChecking;
   $("wordBetaLink").hidden=hasWordRuntime();
   $("wordFonts").disabled=working;
   $("wordCancel").hidden=!working;
   $("wordReview").hidden=!pendingReview;$("wordReview").disabled=working;
   fontSummary();
-  $("wordEngineInfo").textContent=engineAvailable()?(runtimeReady?"Motor Word instalado. Selecciona el DOCX y genera el folleto directamente.":clientWordRuntime()?"La primera conversión descargará el motor original del proveedor (descarga grande). Después podrás convertir sin conexión. No se envían documentos ni fuentes.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"La conversión automática no está disponible en esta compilación. Actualiza Libellus Studio o usa el modo manual.";
+  $("wordEngineInfo").textContent=engineAvailable()?(runtimeChecking?"Comprobando si el motor Word ya está instalado…":runtimeReady===true?"Motor Word instalado. Selecciona el DOCX y genera el folleto directamente.":runtimeReady===null?"No se ha podido comprobar el motor local. Se volverá a comprobar antes de convertir.":clientWordRuntime()?"La primera conversión descargará el motor original del proveedor (descarga grande). Después podrás convertir sin conexión. No se envían documentos ni fuentes.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"La conversión automática no está disponible en esta compilación. Actualiza Libellus Studio o usa el modo manual.";
   if(info?.unsafe?.length)$("wordEngineInfo").textContent+=" Conversión local bloqueada por "+info.unsafe.join(", ")+". Usa una copia sin vínculos externos u objetos incrustados.";
   $("wordDecision").textContent=!info?"":action==="adapt"?(wide?wide+" tabla(s) anchas: se intentará ajustar las columnas sin reducir el tamaño de letra. Pueden partirse palabras o tablas; revisa el resultado.":"Adaptar a A5 sin reducir tamaños de letra. Revisa saltos de página.") :action==="keep"?"Se conserva el DOCX A5 original, sin modificarlo. La fuente del conversor puede cambiar la paginación.":action==="scale"?"Se conserva el DOCX; el PDF se reduce proporcionalmente a A5.":wide?wide+" tabla(s) pueden desbordar el A5. Elige reducción proporcional para conservar la composición o adaptación para reajustar columnas.":"Elige una adaptación o reducción explícita.";
 }
@@ -144,7 +157,8 @@ async function ensureWordEngine(token,signal){
   if(!info||info.unsafe.length)throw Error("Selecciona un DOCX sin vínculos externos ni objetos no admitidos.");
     status("Comprobando los recursos locales de Word…");
     if(clientWordRuntime()){
-      let saved=await wordRuntimeStatus();assertCurrent(token);
+      let saved=await wordRuntimeStatus(signal);assertCurrent(token);applyRuntimeStatus(saved);
+      if(saved.known!==true)throw Error("No se pudo comprobar el almacenamiento del motor. Vuelve a intentarlo; no se ha iniciado ninguna descarga.");
       if(!saved.ready){
         status("Descargando el motor original de Word… Mantén Libellus abierto.");
         saved=await importWordPackage(null,signal,i=>{if(token===epoch)status("Instalando motor local: recurso "+i.step+" de "+i.total+"…");});
@@ -303,7 +317,7 @@ async function run(fn,keepResults=false){
   try{await fn(token,task.signal);}catch(e){if(token===epoch)status("No se pudo completar: "+e.message);}
   finally{if(token===epoch){task=null;working=false;update();}}
 }
-export function closeWord(){++epoch;task?.abort();task=null;working=false;info=null;base="";fonts=[];$("wordFonts").value="";$("wordPackage").value="";clearResults();$("wordFile").value="";$("wordPDF").value="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordDetected").textContent="";status("");update();}
+export function closeWord(){++runtimeCheckSerial;runtimeChecking=false;runtimeReady=null;++epoch;task?.abort();task=null;working=false;info=null;base="";fonts=[];$("wordFonts").value="";$("wordPackage").value="";clearResults();$("wordFile").value="";$("wordPDF").value="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordDetected").textContent="";status("");update();}
 export function initWord(opts={}){
   activate=opts.activate;
   $("wordManual").open=!hasWordRuntime();
@@ -319,8 +333,8 @@ export function initWord(opts={}){
       });
     };
   }
-  navigator.serviceWorker?.addEventListener("controllerchange",()=>{if(!$("wordWorkspace").hidden)update();});
-  $("wordCancel").onclick=()=>{++epoch;task?.abort();task=null;working=false;clearResults();status("Operación cancelada.");update();};
+  navigator.serviceWorker?.addEventListener("controllerchange",()=>{if(!$("wordWorkspace").hidden&&!working)void refreshWordRuntime();});
+  $("wordCancel").onclick=()=>{++epoch;task?.abort();task=null;working=false;clearResults();status("Operación cancelada.");void refreshWordRuntime();};
   $("wordFonts").onchange=e=>{const files=Array.from(e.target.files);void run(async token=>{try{const next=await loadFonts(files);assertCurrent(token);fonts=next;status("");}catch(e){if(token===epoch){fonts=[];$("wordFonts").value="";}throw e;}});};
   $("wordReview").onclick=()=>{if(!pendingReview||working)return;const {doc,plan}=pendingReview;pendingReview=null;void run(token=>impose(doc,plan,token),true);};
   $("wordFile").onchange=async e=>{
@@ -351,5 +365,5 @@ export function initWord(opts={}){
     await finishPdf(pdf,p.action,token,true);
   });
   closeWord();
-  if(hasWordRuntime())void wordRuntimeStatus().then(s=>{runtimeReady=!!s.ready;update();});
+  void refreshWordRuntime();
 }

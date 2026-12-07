@@ -62,6 +62,9 @@ async function run(type,name){
     const upstream="https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz",downloads=[];
     context.on("request",r=>{if(r.url()===upstream)downloads.push({method:r.method(),url:r.url()});});
     if(clientWord){
+      // Checking is asynchronous, especially for WebKit Cache Storage. A
+      // clean install must resolve to missing, not merely start as false.
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus==="missing",{},{timeout:20000});
       assert.ok(await page.locator("#wordManual").evaluate(el=>!el.open));
       await page.locator("#wordManual summary").click();
       assert.ok(await page.locator("#wordPackagePanel").isVisible());
@@ -78,7 +81,12 @@ async function run(type,name){
       await page.waitForFunction(()=>document.querySelector("#wordFontInfo").textContent.includes("4 archivo"));
       await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
       await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
-      if(clientWord)assert.match(await page.locator("#wordConvert").textContent(),label==="a5"?/Instalar motor y convertir/:/Convertir y generar folleto/);
+      if(clientWord){
+        const expected=label==="a5"?"missing":"ready";
+        await page.waitForFunction(state=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus===state,expected,{timeout:20000}).catch(async e=>{console.log(name,"runtime readiness",await page.locator("#wordEngineInfo").textContent());throw e;});
+        assert.match(await page.locator("#wordConvert").textContent(),expected==="missing"?/Instalar motor y convertir/:/Convertir y generar folleto/);
+        assert.ok(await page.locator("#wordConvert").isEnabled());
+      }
       await page.locator("#wordConvert").click();
       const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
       try{
@@ -176,6 +184,13 @@ async function run(type,name){
     await page.locator("#homeButton").click();await page.reload();
     await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
     assert.ok(await page.evaluate(()=>crossOriginIsolated));
+    if(clientWord){
+      // Must discover the verified beta cache before any conversion or
+      // new network download, even if the user selects a DOCX immediately.
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus==="ready",{},{timeout:20000}).catch(async e=>{console.log(name,"offline runtime readiness",await page.locator("#wordEngineInfo").textContent());throw e;});
+      assert.match(await page.locator("#wordEngineInfo").textContent(),/Motor Word instalado/);
+      assert.equal(downloads.length,1);
+    }
     await convert(false,"a4-offline");
     // All three layouts from the very same A4 source, while still offline.
     const beforeMode=await page.locator("#wordMode").inputValue(),beforeMargins=await page.locator("#wordMargins").inputValue();

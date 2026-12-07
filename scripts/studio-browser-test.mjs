@@ -84,6 +84,7 @@ async function run(browserType,name){
     await page.waitForFunction(()=>!document.querySelector("#wordWorkspace").hidden&&document.querySelector("#wordFile").onchange);
     if(studioBuild.wordDelivery==="local-package"){
       assert.ok(await page.locator("#wordBetaLink").isHidden());
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus==="missing",{},{timeout:20000});
       assert.ok(await page.locator("#wordManual").evaluate(x=>!x.open));
       await page.locator("#wordManual summary").click();
     }

@@ -14,7 +14,7 @@ async function cacheStatus(signal){
     try{controller.postMessage({type:"WORD_RUNTIME_STATUS"},[channel.port2]);}catch(e){done(e);}
   });
 }
-export async function wordRuntimeStatus(){try{return await cacheStatus();}catch{return {ready:false,known:false};}}
+export async function wordRuntimeStatus(signal){try{return await cacheStatus(signal);}catch{return {ready:false,known:false};}}
 export async function cacheWordRuntime(signal,progress=()=>{}){
   if(!isolatedWordRuntime())throw Error("Activa el motor local antes de convertir.");
   const res=await fetch(new URL("runtime.json",ROOT),{signal});if(!res.ok)throw Error("No se encuentra el inventario del motor Word.");
@@ -40,7 +40,7 @@ export async function importWordPackage(file,signal,progress){
   if(!clientWordRuntime()||!isolatedWordRuntime())throw Error("Activa primero el motor local.");
   const manifest=await (await fetch(new URL("runtime.json",ROOT),{signal})).json(),reg=await navigator.serviceWorker.getRegistration();
   if(!reg||new URL(reg.scope).href!==new URL("./",location.href).href)throw Error("La instalación de Word no está controlada por su PWA.");
-  const state=await cacheStatus(signal);if(state.hash!==manifest.hash)throw Error("Actualiza la PWA antes de instalar el paquete.");
+  const state=await cacheStatus(signal);if(state.known!==true)throw Error("No se pudo comprobar el motor local; no se iniciará ninguna descarga.");if(state.hash!==manifest.hash)throw Error("Actualiza la PWA antes de instalar el paquete.");
   if(state.ready)return state;
   const {installWordPackage,downloadWordPackage}=await import("./word-package.mjs");
   if(file)await installWordPackage(file,manifest,reg.scope,signal,progress);
