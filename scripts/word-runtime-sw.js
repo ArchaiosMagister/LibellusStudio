@@ -7,6 +7,11 @@ const wordKey=f=>new Request(new URL("word-runtime-cache/"+WORD_RUNTIME.hash+"/"
 const wordInFlight=new Map();
 function wordIsolation(response,request){
   if(!response||response.type==="opaque"||response.type==="opaqueredirect"||response.status===0)return response;
+  // A binary from the same origin needs no isolation headers of its own.
+  // Preserve the original Response for Emscripten instantiateStreaming and
+  // its filesystem loader; recreating a Response can lose fetch metadata.
+  const word=wordAssets.get(request.url);
+  if(word&&/\.(?:wasm|data)$/.test(word.path))return response;
   const headers=new Headers(response.headers);
   headers.set("Cross-Origin-Opener-Policy","same-origin");headers.set("Cross-Origin-Embedder-Policy","require-corp");headers.set("Cross-Origin-Resource-Policy","same-origin");
   // A worker loaded from an external script gets its own CSP. No network

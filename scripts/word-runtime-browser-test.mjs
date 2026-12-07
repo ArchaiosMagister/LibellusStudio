@@ -42,7 +42,11 @@ const fonts=await Promise.all(["regular","italic","bold","bolditalic"].map(async
 async function run(type,name){
   reqs.length=0;
   const browser=await type.launch({headless:true}),context=await browser.newContext({acceptDownloads:true}),page=await context.newPage(),errors=[];
-  page.on("pageerror",e=>errors.push(e.message));page.on("console",m=>{if(m.type()==="error")console.log(name,m.text());});
+  page.on("pageerror",e=>{errors.push(e.message);console.log(name,"page error",e.message);});
+  context.on("console",m=>console.log(name,m.type(),m.text().slice(0,2000)));
+  context.on("requestfailed",r=>console.log(name,"request failed",r.url(),r.failure()?.errorText));
+  context.on("response",r=>{if(r.status()>=400||/vendor\/word\/wasm\//.test(r.url()))console.log(name,"response",r.status(),r.url());});
+  page.on("worker",w=>console.log(name,"worker",w.url()));
   try{
     await page.goto(url);await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:120000});
     assert.ok(!reqs.some(u=>/vendor\/word\/wasm\//.test(u)),"Word binaries fetched during normal PWA startup");
@@ -59,7 +63,10 @@ async function run(type,name){
       await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
       await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
       await page.locator("#wordConvert").click();
+      const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
+      try{
       await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[href]").length===2||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar")||!document.querySelector("#wordReview").hidden,{},{timeout:360000}).catch(async e=>{console.log(await page.locator("#wordStatus").textContent());throw e;});
+      }finally{clearInterval(statusTimer);}
       const status=await page.locator("#wordStatus").textContent(),audit=await page.locator("#wordAudit").textContent();
       assert.equal(audit,"",name+" "+label+" audit "+audit);assert.ok(!status.startsWith("No se pudo completar"),status);
       const n=await page.locator("#wordResults a").count();assert.equal(n,2,status);
@@ -86,7 +93,7 @@ async function run(type,name){
     assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
     assert.deepEqual(errors,[]);
     console.log(name+": Word WASM direct conversion, real A5/A4 and offline verified");
-  }finally{await page.screenshot({path:qa+"/"+name+".png",fullPage:true}).catch(()=>{});await context.close();await browser.close();}
+  }finally{console.log(name,"HTTP requests",reqs.filter(u=>u.includes("/vendor/word/")));await page.screenshot({path:qa+"/"+name+".png",fullPage:true}).catch(()=>{});await context.close();await browser.close();}
 }
 try{for(const [type,name] of [[chromium,"chromium"],[webkit,"webkit"]])await run(type,name);}
 finally{await new Promise(r=>server.close(r));}

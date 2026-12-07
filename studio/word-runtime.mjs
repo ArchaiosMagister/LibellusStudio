@@ -71,7 +71,7 @@ export function createWordWorker(fonts=[],onProgress=()=>{}){
     async initialize(){
       await start;
       const path=s=>new URL("wasm/"+s,ROOT).href;
-      await request("init",{sofficeJs:path("soffice.js"),sofficeWasm:path("soffice.wasm"),sofficeData:path("soffice.data"),sofficeWorkerJs:path("soffice.worker.js"),enableProgressTracking:true,verbose:false,fonts},180000);
+      await request("init",{sofficeJs:path("soffice.js"),sofficeWasm:path("soffice.wasm"),sofficeData:path("soffice.data"),sofficeWorkerJs:path("soffice.worker.js"),enableProgressTracking:false,verbose:false,fonts},180000);
     },
     async convert(bytes){
       // Copy before transfer, so the pristine original can still be downloaded.
