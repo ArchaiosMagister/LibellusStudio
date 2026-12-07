@@ -11,15 +11,34 @@ await cp("node_modules/fflate/LICENSE",root+"/vendor/LICENSE-fflate");
 // Optional experimental runtime, provided separately from a pinned, vetted package.
 // No remote CDN and no change to default production or offline pre-cache.
 const wordDir=process.env.LIBELLUS_WORD_DIR;
+let wordRuntime=null;
 if(wordDir){
+  // The actual engine is a laboratory build only until licensing, browser
+  // memory, fidelity and Pages delivery are independently certified.
+  if(process.env.LIBELLUS_WORD_LAB!=="1")throw Error("Word runtime not certified for release; use the explicit laboratory build.");
   const pkg=JSON.parse(await readFile(wordDir+"/package.json","utf8"));
-  if(pkg.name!=="@matbee/libreoffice-converter"||pkg.version!=="2.7.2")throw Error("Word runtime version mismatch.");
-  for(const p of ["dist/browser.js","dist/browser.worker.global.js","wasm/soffice.js","wasm/soffice.worker.js","wasm/soffice.wasm","wasm/soffice.data"])await access(wordDir+"/"+p);
-  await mkdir(root+"/vendor/word/wasm",{recursive:true});
-  await cp(wordDir+"/dist",root+"/vendor/word/dist",{recursive:true});
-  for(const p of ["soffice.js","soffice.worker.js","soffice.wasm","soffice.data"])await cp(wordDir+"/wasm/"+p,root+"/vendor/word/wasm/"+p);
-  const license=(await readdir(wordDir)).find(p=>/^license(?:\.(?:txt|md))?$/i.test(p));if(!license)throw Error("Word runtime license missing.");
-  await cp(wordDir+"/"+license,root+"/vendor/word/LICENSE");
+  if(pkg.name!=="@matbee/libreoffice-converter"||pkg.version!=="2.7.2"||pkg.license!=="MPL-2.0")throw Error("Word runtime version/license mismatch.");
+  const expected={
+    "wasm/soffice.wasm":{bytes:147416331,sha256:"ea3d8f3b69bd1e586a8ea973e0dfa61c758612fcc529dc94ac2e30519f8b4f7b"},
+    "wasm/soffice.data":{bytes:99735918,sha256:"8f4e98aa67e108e161cecc7906d7ac0dd3941ef9347f999c3b9dbc049f165020"},
+    "wasm/soffice.js":{blob:"7c82d3f4a40324227e4377f8c6054dad0816de05"},
+    "wasm/soffice.worker.js":{blob:"0bd99a5f11615cb1692c111131f7bad820e94cbb"},
+    "dist/browser.worker.global.js":{}
+  };
+  await mkdir(root+"/vendor/word/wasm",{recursive:true});await mkdir(root+"/vendor/word/dist",{recursive:true});
+  const files=[];
+  for(const [path,check] of Object.entries(expected)){
+    const bytes=await readFile(wordDir+"/"+path),sha256=createHash("sha256").update(bytes).digest("hex");
+    if(check.sha256&&(bytes.length!==check.bytes||sha256!==check.sha256))throw Error("Word binary integrity mismatch: "+path);
+    if(check.blob&&createHash("sha1").update("blob "+bytes.length+"\u0000").update(bytes).digest("hex")!==check.blob)throw Error("Word loader provenance mismatch: "+path);
+    if(bytes.length<100)throw Error("Invalid Word runtime file: "+path);
+    await cp(wordDir+"/"+path,root+"/vendor/word/"+path);files.push({path,bytes:bytes.length,sha256});
+  }
+  wordRuntime={version:"2.7.2",hash:createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0,24),files};
+  await writeFile(root+"/vendor/word/runtime.json",JSON.stringify(wordRuntime,null,2)+"\n");
+  const license=(await readdir(wordDir)).find(p=>/^license(?:\.(?:txt|md))?$/i.test(p));
+  if(license)await cp(wordDir+"/"+license,root+"/vendor/word/LICENSE");
+  await writeFile(root+"/vendor/word/PROVENANCE.txt","Laboratory only; not a redistribution approval.\n@matbee/libreoffice-converter 2.7.2, declared MPL-2.0.\nSource: https://github.com/matbeedotcom/libreoffice-document-converter/tree/v2.7.2\nUpstream tagged tree b72a3d584bc28c5111afafcf25def7a24fb5fcb0.\nWASM/data checked against tagged Git LFS SHA-256, JS loaders against Git blobs.\n");
   const html=await readFile(root+"/index.html","utf8");await writeFile(root+"/index.html",html.replace('data-word-engine="unavailable"','data-word-engine="2.7.2"'));
 }
 const qpdfDir=process.env.LIBELLUS_QPDF_DIR;
@@ -56,9 +75,9 @@ const icon=await readFile(root+"/icon.svg");for(const size of [180,192,512])awai
 await writeFile(root+"/icon-maskable-512.png",new Resvg(await readFile(root+"/icon-maskable.svg"),{fitTo:{mode:"width",value:512}}).render().asPng());
 await writeFile(root+"/.nojekyll","");
 async function all(dir,prefix=""){const result=[];for(const f of await readdir(dir,{withFileTypes:true})){const p=prefix+f.name;if(f.isDirectory())result.push(...await all(dir+"/"+f.name,p+"/"));else result.push(p);}return result;}
-const hash=createHash("sha256");for(const p of (await all(root)).sort()){hash.update(p);hash.update(await readFile(root+"/"+p));}hash.update(await readFile("scripts/build-studio.mjs"));hash.update(await readFile("src/sw.js"));
+const hash=createHash("sha256");for(const p of (await all(root)).sort()){hash.update(p);hash.update(await readFile(root+"/"+p));}hash.update(await readFile("scripts/build-studio.mjs"));hash.update(await readFile("src/sw.js"));if(wordRuntime)hash.update(await readFile("scripts/word-runtime-sw.js"));
 const id=hash.digest("hex").slice(0,20),asset="assets/"+id;await mkdir(root+"/"+asset,{recursive:true});
-for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-ui.mjs","number-audit.mjs","style.css","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
+for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-ui.mjs","word-runtime.mjs","word-audit.mjs","number-audit.mjs","style.css","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
 for(const p of ["icon.svg","icon-180.png","icon-192.png","icon-512.png","icon-maskable-512.png"])await cp(root+"/"+p,root+"/"+asset+"/"+p);
 let html=await readFile(root+"/index.html","utf8");
 const boot=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];if(!boot)throw Error("Missing early appearance bootstrap.");
@@ -67,13 +86,20 @@ const policy="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-"
 html=html.replace('<meta charset="utf-8">','<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer">');
 for(const p of ["./app.mjs","./style.css","./vendor/pdf-lib.min.js","./vendor/fontkit.umd.min.js","./icon.svg","./icon-180.png"])html=html.replace(p,"./"+asset+"/"+p.slice(2));await writeFile(root+"/index.html",html);
 const manifest=JSON.parse(await readFile(root+"/manifest.webmanifest","utf8"));for(const i of manifest.icons)i.src="./"+asset+"/"+i.src.slice(2);await writeFile(root+"/manifest.webmanifest",JSON.stringify(manifest,null,2)+"\n");
-await writeFile(root+"/build-info.json",JSON.stringify({name:"Libellus Studio",version,build:id,engine:stable.version,qpdf:qpdfDir?"12.4.3":null},null,2)+"\n");
-const assets=["./",...(await all(root)).sort().filter(p=>p!==".nojekyll"&&p!=="sw.js"&&!p.startsWith(asset+"/vendor/word/")).map(p=>"./"+p),"./release-manifest.json"];
-const sw=(await readFile("src/sw.js","utf8")).replace("archaiosmagister-libellus-","archaiosmagister-libellus-studio-").replace("BUILD_HASH",id).replace("BUILD_ASSETS",JSON.stringify(assets));
+await writeFile(root+"/build-info.json",JSON.stringify({name:"Libellus Studio",version,build:id,engine:stable.version,qpdf:qpdfDir?"12.4.3":null,word:wordRuntime?.hash||null},null,2)+"\n");
+const assets=["./",...(await all(root)).sort().filter(p=>p!==".nojekyll"&&p!=="sw.js"&&(!p.startsWith(asset+"/vendor/word/")||p.endsWith("/runtime.json"))).map(p=>"./"+p),"./release-manifest.json"];
+let sw=(await readFile("src/sw.js","utf8")).replace("archaiosmagister-libellus-","archaiosmagister-libellus-studio-").replace("BUILD_HASH",id).replace("BUILD_ASSETS",JSON.stringify(assets));
 const studioStatus = 'self.addEventListener("message",event=>{if(event.data?.type!=="STUDIO_OFFLINE_STATUS"||!event.ports?.[0])return;event.waitUntil((async()=>{const cache=await caches.open(CACHE),keys=new Set((await cache.keys()).map(request=>request.url));const missing=ASSETS.filter(p=>!keys.has(new URL(p,SCOPE).href));event.ports[0].postMessage({build:CACHE.slice(PREFIX.length),ready:missing.length===0,total:ASSETS.length,missing:missing.length});})());});';
+if(wordRuntime){
+  // Only the laboratory build re-serves its own same-origin responses with
+  // isolation headers; the normal PWA service worker is unchanged.
+  sw=sw.replace("    const current=await caches.open(CACHE);","    const word=wordAssets.get(u.href);if(word)return await wordAsset(event.request,word);\n    const current=await caches.open(CACHE);");
+  sw=sw.replace("  })());\n});\n","  })().then(response=>wordIsolation(response,event.request)));\n});\n");
+  sw+="\nconst WORD_RUNTIME="+JSON.stringify({...wordRuntime,base:"./"+asset+"/vendor/word/"})+";\n"+await readFile("scripts/word-runtime-sw.js","utf8");
+}
 await writeFile(root+"/sw.js",sw+"\n"+studioStatus+"\n");
 const inventory=[];
 for(const path of (await all(root)).sort()){
   const data=await readFile(root+"/"+path);inventory.push({path,bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")});
 }
-await writeFile(root+"/release-manifest.json",JSON.stringify({name:"Libellus Studio",version,build:id,qpdf:qpdfDir?"12.4.3":null,totalBytes:inventory.reduce((n,p)=>n+p.bytes,0),files:inventory},null,2)+"\n");
+await writeFile(root+"/release-manifest.json",JSON.stringify({name:"Libellus Studio",version,build:id,qpdf:qpdfDir?"12.4.3":null,word:wordRuntime?.hash||null,totalBytes:inventory.reduce((n,p)=>n+p.bytes,0),files:inventory},null,2)+"\n");

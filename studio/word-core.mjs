@@ -124,7 +124,32 @@ export function inspectWord(bytes,unzip,Parser=globalThis.DOMParser){
     const size=node&&child(node,ns,"pgSz"),width=number(size,ns,"w"),height=number(size,ns,"h");
     return {node,width,height,kind:paper(width,height)};
   });
-  return {bytes,entries,doc,ns,body,sections,kind:summarize(sections)};
+  const fonts=new Set();
+  for(const name of ["word/document.xml","word/styles.xml","word/fontTable.xml",...Object.keys(entries).filter(n=>/^word\/(?:header|footer)\d+\.xml$/i.test(n))]){
+    if(!Object.hasOwn(entries,name))continue;
+    const part=name==="word/document.xml"?doc:xml(entries[name],Parser);
+    for(const node of part.getElementsByTagNameNS(ns,"rFonts"))for(const k of ["ascii","hAnsi","eastAsia","cs"]){
+      const f=node.getAttributeNS(ns,k)?.trim();if(f&&f.length<=100)fonts.add(f);
+    }
+  }
+  const content=Array.from(body.getElementsByTagNameNS(ns,"t")).filter(e=>{
+    for(let n=e.parentElement;n&&n!==body;n=n.parentElement)if(n.namespaceURI===ns&&["del","moveFrom"].includes(n.localName))return false;
+    return true;
+  }).map(e=>e.textContent).join(" ");
+  const unsafe=[];
+  // External hyperlinks can remain hyperlinks. Do not fetch external templates,
+  // linked images, OLE/ActiveX, altChunk or other executable/linked resources.
+  for(const name of Object.keys(entries).filter(n=>n.endsWith(".rels"))){
+    const rel=xml(entries[name],Parser);
+    for(const node of rel.getElementsByTagNameNS("*","Relationship")){
+      const type=node.getAttribute("Type")||"";
+      if(node.getAttribute("TargetMode")?.toLowerCase()==="external"&&!type.endsWith("/hyperlink"))unsafe.push("recurso externo");
+    }
+  }
+  if(Object.keys(entries).some(n=>/^word\/(?:embeddings|activeX)\//i.test(n))||body.getElementsByTagNameNS(ns,"altChunk").length)unsafe.push("objeto incrustado");
+  const fieldCode=[...Array.from(body.getElementsByTagNameNS(ns,"instrText"),n=>n.textContent),...Array.from(body.getElementsByTagNameNS(ns,"fldSimple"),n=>n.getAttributeNS(ns,"instr")||"")].join(" ");
+  if(/\b(?:INCLUDETEXT|INCLUDEPICTURE|DDEAUTO|DDE|LINK)\b/i.test(fieldCode))unsafe.push("campo vinculado");
+  return {bytes,entries,doc,ns,body,sections,kind:summarize(sections),fonts:[...fonts].sort(),content,unsafe:[...new Set(unsafe)],hasTOC:/\bTOC\b/i.test(fieldCode)};
 }
 export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSerializer){
   const wide=countWideTables(info,marginMode),action=actionFor(info.kind,mode,wide);
@@ -149,7 +174,8 @@ export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSe
     const margins=child(node,ns,"pgMar");
     if(margins&&marginMode==="adapt"){
       const old=info.sections[i],factor=Number.isFinite(old?.width)&&old.width>0&&Number.isFinite(old.height)&&old.height>0?Math.min(1,A5.width/old.width,A5.height/old.height):Math.SQRT1_2;
-      for(const key of ["top","bottom","left","right","header","footer","gutter"]){
+      // Preserve physical header/footer positions, including a 12.5 mm footer.
+      for(const key of ["top","bottom","left","right","gutter"]){
         const value=number(margins,ns,key);if(Number.isFinite(value))put(margins,ns,key,Math.round(value*factor));
       }
     }
@@ -162,6 +188,20 @@ export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSe
   const contents=new TextEncoder().encode(new Serializer().serializeToString(doc));
   const result=zip({...info.entries,"word/document.xml":contents},{level:3});
   return {bytes:result,action,adjustedTables};
+}
+// Use a multiset rather than a substring so line breaks and paragraph ordering
+// do not create false positives. Extra text (folios, repeated headers) is OK.
+export function glyphCounts(text,specialOnly=false){
+  const m=new Map();
+  for(const c of String(text).normalize("NFC")){
+    if(!(specialOnly?/[æÆœŒ\p{Script=Greek}]/u.test(c):/\p{L}/u.test(c)))continue;
+    m.set(c,(m.get(c)||0)+1);
+  }
+  return m;
+}
+export function missingGlyphs(expected,actual,specialOnly=false){
+  const want=glyphCounts(expected,specialOnly),have=glyphCounts(actual,specialOnly);
+  return [...want].map(([glyph,count])=>({glyph,missing:Math.max(0,count-(have.get(glyph)||0))})).filter(x=>x.missing>0);
 }
 export function isA5Points(width,height){return paper(width*20,height*20)==="a5-portrait";}
 export const BOOKLET_OPTIONS=Object.freeze({mode:"booklet",input:"single",paper:"a4",range:"",cut:50,margin:0,gutter:0,signature:0,preserveBack:false,marks:false,rtl:false,manual:false,reverseBacks:false,separateSignatures:false,creep:0,numberPages:false});

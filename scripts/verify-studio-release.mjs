@@ -3,7 +3,7 @@ import {readFile,readdir,lstat} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {resolve,sep} from "node:path";
 const root=resolve("dist-studio"),load=p=>readFile(root+"/"+p),info=JSON.parse(await load("build-info.json")),manifest=JSON.parse(await load("release-manifest.json")),pwa=JSON.parse(await load("manifest.webmanifest")),html=(await load("index.html")).toString(),sw=(await load("sw.js")).toString();
-assert.equal(info.name,"Libellus Studio");assert.equal(info.build,manifest.build);assert.equal(info.version,manifest.version);assert.equal(info.qpdf,manifest.qpdf);assert.match(info.build,/^[a-f0-9]{20}$/);
+assert.equal(info.name,"Libellus Studio");assert.equal(info.build,manifest.build);assert.equal(info.version,manifest.version);assert.equal(info.qpdf,manifest.qpdf);assert.equal(info.word,manifest.word);assert.match(info.build,/^[a-f0-9]{20}$/);
 assert.equal(pwa.id,"./libellus-studio");assert.equal(pwa.scope,"./");assert.equal(pwa.start_url,"./");assert.ok(pwa.icons.every(i=>i.src.startsWith("./assets/"+info.build+"/")));
 assert.ok(sw.includes('archaiosmagister-libellus-studio-'));assert.ok(sw.includes("STUDIO_OFFLINE_STATUS"));assert.ok(sw.includes("./release-manifest.json"));
 assert.ok(html.includes('Content-Security-Policy'));assert.ok(html.includes("default-src 'none'"));assert.ok(html.includes("wasm-unsafe-eval"));assert.ok(!html.includes("'unsafe-eval'"));
@@ -20,4 +20,9 @@ const asset="assets/"+info.build+"/";
 for(const lang of ["spa","cat","lat","grc","ell","eng"])assert.ok(paths.has(asset+"vendor/ocr/langs/"+lang+".traineddata"));
 if(info.qpdf){assert.equal(info.qpdf,"12.4.3");assert.ok(paths.has(asset+"vendor/qpdf/qpdf.wasm"));assert.ok(paths.has(asset+"vendor/qpdf/provenance.json"));assert.ok(html.includes('data-qpdf="12.4.3"'));}
 else assert.ok(html.includes('data-qpdf="unavailable"'));
+if(info.word){
+  assert.ok(html.includes('data-word-engine="2.7.2"'));assert.ok(sw.includes("WORD_RUNTIME_STATUS"));
+  const runtime=JSON.parse(await load(asset+"vendor/word/runtime.json"));assert.equal(runtime.hash,info.word);assert.equal(runtime.files.length,5);
+  for(const f of runtime.files){const path=asset+"vendor/word/"+f.path;assert.ok(paths.has(path));const entry=manifest.files.find(x=>x.path===path);assert.equal(entry.sha256,f.sha256);assert.equal(entry.bytes,f.bytes);const precache=JSON.parse(sw.match(/const ASSETS=(\[[^\n]*\]);/)[1]);assert.ok(!precache.includes("./"+path),"Heavy Word resource must not be precached.");}
+}else assert.ok(html.includes('data-word-engine="unavailable"'));
 console.log("Studio release inventory verified: "+manifest.files.length+" files, "+(total/1024/1024).toFixed(2)+" MiB, build "+info.build);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {paper,summarize,actionFor,isA5Points,tableBudget,BOOKLET_OPTIONS} from "../studio/word-core.mjs";
+import {paper,summarize,actionFor,isA5Points,tableBudget,missingGlyphs,BOOKLET_OPTIONS} from "../studio/word-core.mjs";
 test("detecta A4/A5 por ambas dimensiones, tolerancia y orientación",()=>{
   assert.equal(paper(11906,16838),"a4-portrait");
   assert.equal(paper(8391,11906),"a5-portrait");
@@ -31,4 +31,9 @@ test("las tablas anchas requieren decisión y el presupuesto respeta los márgen
   assert.equal(actionFor("a4-portrait","adapt",12),"adapt");
   assert.equal(tableBudget(11900,1701,1701,0,"adapt",16840),5993);
   assert.equal(tableBudget(11900,1701,1701,0,"keep",16840),4989);
+});
+
+test("conservación de griego politónico y ligaduras con normalización NFC",()=>{
+  assert.deepEqual(missingGlyphs("Cæsar ἄνθρωπος prœlium","Cæsar α\u0313\u0301νθρωπος prœlium",true),[]);
+  assert.deepEqual(missingGlyphs("ææ œ ἄ","æ œ α",true),[{glyph:"æ",missing:1},{glyph:"ἄ",missing:1}]);
 });

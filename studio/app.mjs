@@ -793,7 +793,7 @@ async function openWord(){
   const token=++wordOpening;
   $("home").hidden=true;$("workspace").hidden=true;$("wordWorkspace").hidden=false;$("homeButton").hidden=false;window.scrollTo(0,0);
   try{
-    if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord();}
+    if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord({activate:()=>{if(busy||model.pages.length||sources.size||model.past.length||model.future.length)throw Error("Cierra los documentos PDF antes de activar el motor Word.");if(!navigator.serviceWorker?.controller)throw Error("La PWA aún no está controlada por su service worker.");const url=new URL(location.href);url.searchParams.set("word","1");allowUnload=true;location.replace(url);}});}
   }catch(e){if(token===wordOpening)$("wordStatus").textContent="No se pudo abrir la herramienta: "+e.message;}
 }
 function openTool(tool){
@@ -930,7 +930,7 @@ $("profileApply").onclick=()=>{
 $("profileDelete").onclick=()=>{if(busy)return;const name=$("printProfile").value;if(name&&confirm("¿Eliminar el perfil "+name+"?"))try{saveProfiles(profiles.filter(p=>p.name!==name));$("profileName").value="";status("Perfil eliminado.");}catch(e){status(e.message);}};
 $("theme").onclick=()=>{appearance.theme=appearance.theme==="dark"?"light":"dark";applyAppearance();};$("accent").onchange=()=>{Object.assign(appearance,normalizeAccent($("accent").value,appearance.custom));applyAppearance();};$("customAccent").oninput=()=>{Object.assign(appearance,normalizeAccent("custom",$("customAccent").value));applyAppearance();};
 document.addEventListener("keydown",e=>{if(busy||$("workspace").hidden||["INPUT","SELECT","TEXTAREA"].includes(e.target?.tagName)||!(e.ctrlKey||e.metaKey))return;if(e.key.toLowerCase()==="z"){e.preventDefault();edit(()=>e.shiftKey?model.redo():model.undo(),true);}});
-window.addEventListener("beforeunload",e=>{if(!allowUnload&&(model.pages.length||sources.size)){e.preventDefault();e.returnValue="";}});
+window.addEventListener("beforeunload",e=>{if(!allowUnload&&(model.pages.length||sources.size||wordModule?.hasWordDocument()||wordModule?.isWordBusy())){e.preventDefault();e.returnValue="";}});
 function standalone(){return matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;}
 $("install").hidden=standalone();window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installPrompt=e;});window.addEventListener("appinstalled",()=>{$("install").hidden=true;});
 $("install").onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null;}else status("En iOS: Compartir → Añadir a pantalla de inicio. En escritorio: menú del navegador.");};
@@ -973,7 +973,7 @@ if("serviceWorker"in navigator){
   navigator.serviceWorker.register("./sw.js",{scope:"./",updateViaCache:"none"}).then(r=>{reg=r;void checkOffline();}).catch(()=>{$("offlineStatus").textContent="No se pudo guardar la PWA sin conexión.";status("No se pudo activar el modo offline.");});
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkOffline();});
   $("update").onclick=async()=>{
-    if(busy||updateInFlight||reload)return;
+    if(busy||wordModule?.isWordBusy()||updateInFlight||reload)return;
     updateInFlight=true;$("update").disabled=true;
     try{
       if(!reg)throw Error("Actualización no disponible.");
@@ -985,9 +985,9 @@ if("serviceWorker"in navigator){
         w.addEventListener("statechange",done);done();
       });
       // A PDF operation may have started while downloading the update.
-      if(busy){status("Termina la operación actual antes de actualizar.");return;}
+      if(busy||wordModule?.isWordBusy()){status("Termina la operación actual antes de actualizar.");return;}
       if(updated||reg.waiting){
-        if((sources.size||model.pages.length)&&!confirm("Actualizar cerrará los documentos abiertos. ¿Continuar?"))return;
+        if((sources.size||model.pages.length||wordModule?.hasWordDocument())&&!confirm("Actualizar cerrará los documentos abiertos. ¿Continuar?"))return;
         // Freeze editing only after explicit confirmation; don't accept new
         // changes between activation and reload.
         if(updated){setBusy(true);allowUnload=true;location.reload();}
@@ -1026,3 +1026,6 @@ annotationEditor=createAnnotationEditor({
 document.querySelector('[data-tool="protect"]').hidden=!qpdfAvailable;
 applyAppearance();refresh();
 void savedFont().then(value=>{if(value&&!localFont){const bytes=new Uint8Array(value.bytes),info=inspectFont(bytes,window.fontkit,true);localFont={bytes,name:info.name,saved:true};refreshNumber();annotationEditor?.refresh();}}).catch(()=>{});
+
+// One-time return to Word after explicitly activating cross-origin isolation.
+if(new URLSearchParams(location.search).get("word")==="1"){const url=new URL(location.href);url.searchParams.delete("word");history.replaceState(null,"",url);void openWord();}

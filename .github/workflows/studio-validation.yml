@@ -83,3 +83,36 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  word-runtime-lab:
+    if: github.repository == 'ArchaiosMagister/LibellusStudio' && github.event_name == 'pull_request' && github.head_ref == 'feat/word-a-folleto'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils fonts-texgyre tesseract-ocr-spa tesseract-ocr-cat tesseract-ocr-lat tesseract-ocr-grc tesseract-ocr-ell tesseract-ocr-eng
+      - name: Obtener el paquete exacto sin scripts de instalación
+        run: |
+          mkdir -p .word-lab
+          npm pack @matbee/libreoffice-converter@2.7.2 --ignore-scripts --pack-destination .word-lab --json > .word-lab/pack.json
+          tar -xzf ".word-lab/$(node -p "require('./.word-lab/pack.json')[0].filename")" -C .word-lab
+          node -e "const p=require('./.word-lab/pack.json')[0];console.log(p.name,p.version,p.integrity)"
+      - name: Compilación experimental (sin publicación)
+        run: npm run build:studio && node scripts/verify-studio-release.mjs && node --check dist-studio/sw.js
+        env:
+          LIBELLUS_WORD_LAB: '1'
+          LIBELLUS_WORD_DIR: .word-lab/package
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Convertir DOCX de verdad, comprobar texto, tipografías, imposición y modo offline
+        run: node scripts/word-runtime-browser-test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: word-runtime-lab-report
+          path: .qa-word/
+          include-hidden-files: true
+          if-no-files-found: warn

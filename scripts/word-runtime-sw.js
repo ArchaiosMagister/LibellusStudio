@@ -1,0 +1,45 @@
+// Appended only to the experimental Studio build. The stable Libellus SW
+// and ordinary Studio build do not get isolation headers or heavy resources.
+const WORD_RUNTIME_PREFIX="archaiosmagister-libellus-word-runtime-"+SCOPE+"-";
+const WORD_RUNTIME_CACHE=WORD_RUNTIME_PREFIX+WORD_RUNTIME.hash;
+const wordAssets=new Map(WORD_RUNTIME.files.map(f=>[new URL(WORD_RUNTIME.base+f.path,SCOPE).href,f]));
+const wordKey=f=>new Request(new URL("word-runtime-cache/"+WORD_RUNTIME.hash+"/"+f.path,SCOPE));
+const wordInFlight=new Map();
+function wordIsolation(response,request){
+  if(!response||response.type==="opaque"||response.type==="opaqueredirect"||response.status===0)return response;
+  const headers=new Headers(response.headers);
+  headers.set("Cross-Origin-Opener-Policy","same-origin");headers.set("Cross-Origin-Embedder-Policy","require-corp");headers.set("Cross-Origin-Resource-Policy","same-origin");
+  // A worker loaded from an external script gets its own CSP. No network
+  // access beyond this origin, no object/frame/plugin loading.
+  if(wordAssets.has(request.url)&&/\.js$/.test(new URL(request.url).pathname)){
+    headers.set("Content-Security-Policy","default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; connect-src 'self' blob: data:; worker-src 'self' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; object-src 'none'; base-uri 'none'");
+  }
+  return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+}
+async function wordAsset(request,f){
+  const cache=await caches.open(WORD_RUNTIME_CACHE),key=wordKey(f),hit=await cache.match(key);
+  if(hit)return hit;
+  if(!wordInFlight.has(f.path)){
+    const download=(async()=>{
+      const res=await fetch(request.url,{cache:"no-cache",credentials:"same-origin",redirect:"error"});
+      if(!res.ok||res.status!==200)throw Error("Motor Word: recurso no disponible.");
+      // Sequential cache writes, no clone/tee of the 140 MiB response.
+      await cache.put(key,res);
+    })();
+    wordInFlight.set(f.path,download);
+    download.finally(()=>wordInFlight.delete(f.path)).catch(()=>{});
+  }
+  try{await wordInFlight.get(f.path);return (await cache.match(key))||new Response("Motor Word incompleto",{status:507});}
+  catch{return new Response("No se pudo guardar el motor Word",{status:507});}
+}
+self.addEventListener("message",event=>{
+  if(event.data?.type!=="WORD_RUNTIME_STATUS"||!event.ports?.[0])return;
+  event.waitUntil((async()=>{
+    try{
+      const cache=await caches.open(WORD_RUNTIME_CACHE),keys=new Set((await cache.keys()).map(x=>x.url));
+      const missing=WORD_RUNTIME.files.filter(f=>!keys.has(wordKey(f).url));
+      event.ports[0].postMessage({known:true,hash:WORD_RUNTIME.hash,ready:missing.length===0,total:WORD_RUNTIME.files.length,missing:missing.length});
+      if(!missing.length)for(const key of await caches.keys())if(key.startsWith(WORD_RUNTIME_PREFIX)&&key!==WORD_RUNTIME_CACHE)await caches.delete(key);
+    }catch{event.ports[0].postMessage({known:false,hash:WORD_RUNTIME.hash,ready:false});}
+  })());
+});
