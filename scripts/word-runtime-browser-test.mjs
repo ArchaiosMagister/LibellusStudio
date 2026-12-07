@@ -68,6 +68,26 @@ async function run(type,name){
       await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[href]").length===2||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar")||!document.querySelector("#wordReview").hidden,{},{timeout:360000}).catch(async e=>{console.log(await page.locator("#wordStatus").textContent());throw e;});
       }finally{clearInterval(statusTimer);}
       const status=await page.locator("#wordStatus").textContent(),audit=await page.locator("#wordAudit").textContent();
+      // Always preserve the reading PDF and independent extraction diagnostics
+      // before asserting its quality. Never hide a Greek text mismatch.
+      const readingLink=page.locator("#wordResults a").first();
+      if(await readingLink.count()){
+        const [readingDownload]=await Promise.all([page.waitForEvent("download"),readingLink.click()]);
+        const readingPath=qa+"/"+name+"-"+label+"-diagnostic.pdf";await readingDownload.saveAs(readingPath);
+        const poppler=execFileSync("pdftotext",["-layout",readingPath,"-"],{encoding:"utf8"});
+        const pdfFonts=execFileSync("pdffonts",[readingPath],{encoding:"utf8"});
+        const pdfjs=await page.evaluate(async()=>{
+          const info=await (await fetch("./build-info.json")).json(),renderer=await import("./assets/"+info.build+"/renderer.mjs");
+          const link=document.querySelector("#wordResults a"),bytes=new Uint8Array(await (await fetch(link.href)).arrayBuffer()),doc=await renderer.openRendered(bytes);
+          try{const items=[];for(let i=1;i<=doc.numPages;i++){
+            const p=await doc.getPage(i),tc=await p.getTextContent({disableNormalization:true});
+            items.push({page:i,items:tc.items.map(t=>({str:t.str,transform:t.transform,width:t.width,hasEOL:t.hasEOL,fontName:t.fontName}))});p.cleanup();
+          }return items;}finally{await doc.destroy();}
+        });
+        await writeFile(readingPath+".json",JSON.stringify({audit,poppler,pdfFonts,pdfjs},null,2));
+        console.log(name,label,"Poppler text",JSON.stringify(poppler),"Fonts",pdfFonts,"PDF.js text",JSON.stringify(pdfjs.map(p=>p.items.map(t=>t.str))));
+        execFileSync("pdftoppm",["-f","1","-l","1","-r","144","-png",readingPath,readingPath+"-page"]);
+      }
       assert.equal(audit,"",name+" "+label+" audit "+audit);assert.ok(!status.startsWith("No se pudo completar"),status);
       const n=await page.locator("#wordResults a").count();assert.equal(n,2,status);
       for(const [i,kind] of ["reading","booklet"].entries()){
