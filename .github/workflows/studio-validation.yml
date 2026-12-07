@@ -37,10 +37,19 @@ jobs:
         with:
           path: .qpdf-wasm/
           key: ${{ steps.qpdf-cache.outputs.cache-primary-key }}
+      - name: Obtener inventario del motor Word fijado
+        if: github.repository == 'ArchaiosMagister/LibellusStudio'
+        run: bash scripts/get-word-package.sh
       - run: npm run build:studio
         env:
           LIBELLUS_QPDF_DIR: .qpdf-wasm
+          LIBELLUS_WORD_CLIENT: ${{ github.repository == 'ArchaiosMagister/LibellusStudio' && '1' || '0' }}
+          LIBELLUS_WORD_STABLE: '1'
+          LIBELLUS_WORD_DIR: ${{ github.repository == 'ArchaiosMagister/LibellusStudio' && '.word-lab/package' || '' }}
       - run: node scripts/verify-studio-release.mjs
+        env:
+          LIBELLUS_WORD_CLIENT: ${{ github.repository == 'ArchaiosMagister/LibellusStudio' && '1' || '0' }}
+          LIBELLUS_WORD_STABLE: '1'
       - run: |
           for f in studio/*.mjs scripts/*studio*.mjs; do node --check "$f" || exit 1; done
           node --check dist-studio/sw.js
@@ -87,8 +96,9 @@ jobs:
       - name: Confirmar que no se distribuye el motor externo
         run: |
           test -f site/index.html && test -f site/word-beta/index.html
-          test "$(find site/word-beta -path '*/vendor/word/*' -type f | wc -l)" -eq 2
-          test -f "$(find site/word-beta -path '*/vendor/word/runtime.json' -type f)"
+          test "$(find site -path '*/vendor/word/*' -type f | wc -l)" -eq 4
+          test "$(find site -path '*/vendor/word/runtime.json' -type f | wc -l)" -eq 2
+          node -e 'const b=require("./site/build-info.json");if(b.version!=="1.1.0"||b.wordDelivery!=="local-package"||b.qpdf!=="12.4.3")throw Error("Stable release is incomplete")'
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/
@@ -97,6 +107,7 @@ jobs:
 
   word-runtime-lab:
     if: github.repository == 'ArchaiosMagister/LibellusStudio' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.base_ref == 'main'))
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -106,22 +117,28 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils fonts-texgyre tesseract-ocr-spa tesseract-ocr-cat tesseract-ocr-lat tesseract-ocr-grc tesseract-ocr-ell tesseract-ocr-eng
+      - uses: actions/download-artifact@v4
+        with:
+          name: libellus-studio-preview
+          path: dist-studio/
+      - name: Verificar la compilación estable exacta
+        run: node scripts/verify-studio-release.mjs && node --check dist-studio/sw.js
+        env:
+          LIBELLUS_WORD_CLIENT: '1'
+          LIBELLUS_WORD_STABLE: '1'
       - name: Obtener el paquete exacto sin scripts de instalación
-        run: |
-          mkdir -p .word-lab
-          npm pack @matbee/libreoffice-converter@2.7.2 --ignore-scripts --pack-destination .word-lab --json > .word-lab/pack.json
-          node --input-type=module -e 'import {createHash} from "node:crypto";import {readFileSync} from "node:fs";const p=JSON.parse(readFileSync(".word-lab/pack.json"))[0],expected="sha512-62S8uLiFvwbXiCu3IfkO1cDjTyZWUy5nlMsTrmj3l+G5zf5fQcgpvzfRDR9wId+bduarrv11ZDb8Olz5zj4zJA==";if(p.name!=="@matbee/libreoffice-converter"||p.version!=="2.7.2"||p.integrity!==expected||"sha512-"+createHash("sha512").update(readFileSync(".word-lab/"+p.filename)).digest("base64")!==expected)throw Error("Word npm package integrity mismatch");console.log(p.name,p.version,p.integrity)'
-          tar -xzf ".word-lab/$(node -p "require('./.word-lab/pack.json')[0].filename")" -C .word-lab
-      - name: Compilación beta con instalación local del paquete (sin redistribución)
+        run: bash scripts/get-word-package.sh
+      - name: Compilar la ruta de compatibilidad para instalaciones beta
         run: npm run build:studio && node scripts/verify-studio-release.mjs && node --check dist-word-beta/sw.js
         env:
           LIBELLUS_WORD_CLIENT: '1'
           LIBELLUS_WORD_DIR: .word-lab/package
       - run: npx playwright install --with-deps chromium webkit
-      - name: Convertir DOCX de verdad, comprobar texto, tipografías, imposición y modo offline
+      - name: Convertir DOCX en la edición estable y comprobar migración, texto, imposición y modo offline
         run: node scripts/word-runtime-browser-test.mjs
         env:
           LIBELLUS_WORD_CLIENT: '1'
+          LIBELLUS_WORD_STABLE: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
