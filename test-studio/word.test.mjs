@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {paper,summarize,actionFor,isA5Points,BOOKLET_OPTIONS} from "../studio/word-core.mjs";
+import {paper,summarize,actionFor,isA5Points,tableBudget,BOOKLET_OPTIONS} from "../studio/word-core.mjs";
 test("detecta A4/A5 por ambas dimensiones, tolerancia y orientación",()=>{
   assert.equal(paper(11906,16838),"a4-portrait");
   assert.equal(paper(8391,11906),"a5-portrait");
@@ -23,4 +23,12 @@ test("A5 intacto, A4 adaptado, formatos ambiguos exigen elección",()=>{
   assert.equal(BOOKLET_OPTIONS.input,"single");
   assert.equal(BOOKLET_OPTIONS.paper,"a4");
   assert.equal(BOOKLET_OPTIONS.preserveBack,false);
+});
+
+test("las tablas anchas requieren decisión y el presupuesto respeta los márgenes",()=>{
+  assert.equal(actionFor("a4-portrait","auto",12),"choose");
+  assert.equal(actionFor("a5-portrait","auto",12),"keep");
+  assert.equal(actionFor("a4-portrait","adapt",12),"adapt");
+  assert.equal(tableBudget(11900,1701,1701,0,"adapt",16840),5993);
+  assert.equal(tableBudget(11900,1701,1701,0,"keep",16840),4989);
 });

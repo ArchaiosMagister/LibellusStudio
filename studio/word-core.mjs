@@ -16,16 +16,78 @@ export function summarize(sections){
   const kinds=new Set(sections.map(s=>s.kind));
   return kinds.size===1?[...kinds][0]:"mixed";
 }
-export function actionFor(kind,mode="auto"){
+export function actionFor(kind,mode="auto",wideTables=0){
   if(mode==="scale")return "scale";
   if(mode==="adapt")return kind==="a5-portrait"?"keep":"adapt";
   if(mode!=="auto")throw Error("Modo no válido.");
-  return kind==="a4-portrait"?"adapt":kind==="a5-portrait"?"keep":"choose";
+  return kind==="a4-portrait"&&!wideTables?"adapt":kind==="a5-portrait"?"keep":"choose";
 }
 const child=(n,ns,name)=>Array.from(n.children).find(e=>e.namespaceURI===ns&&e.localName===name);
 const number=(n,ns,k)=>{const s=n?.getAttributeNS(ns,k);return s&&/^-?\d+$/.test(s)?Number(s):NaN;};
 const make=(doc,ns,name)=>doc.createElementNS(ns,"w:"+name);
 const put=(n,ns,key,value)=>n.setAttributeNS(ns,"w:"+key,String(value));
+// Work in twips. Match the available width after adapting page margins.
+export function tableBudget(width,left,right,gutter=0,marginMode="adapt",height=16838){
+  if(![width,height,left,right,gutter].every(Number.isFinite)||width<=0||height<=0)return null;
+  const factor=marginMode==="adapt"?Math.min(1,A5.width/width,A5.height/height):1;
+  return A5.width-Math.round(left*factor)-Math.round(right*factor)-Math.round(gutter*factor);
+}
+function availableFor(section,ns,marginMode){
+  const m=section.node&&child(section.node,ns,"pgMar");
+  if(!m)return null;
+  return tableBudget(section.width,number(m,ns,"left"),number(m,ns,"right"),number(m,ns,"gutter")||0,marginMode,section.height);
+}
+function sectionOf(table,sections){
+  return sections.find(s=>!s.node||Boolean(table.compareDocumentPosition(s.node)&4))||sections.at(-1);
+}
+function topTables(body,ns){
+  return Array.from(body.getElementsByTagNameNS(ns,"tbl")).filter(t=>{
+    for(let n=t.parentElement;n&&n!==body;n=n.parentElement)if(n.namespaceURI===ns&&n.localName==="tbl")return false;
+    return true;
+  });
+}
+function tableDimensions(t,ns,budget){
+  const pr=child(t,ns,"tblPr"),grid=child(t,ns,"tblGrid");
+  if(!pr||!grid)return null;
+  const cols=Array.from(grid.children).filter(e=>e.namespaceURI===ns&&e.localName==="gridCol"),values=cols.map(e=>number(e,ns,"w"));
+  if(!cols.length||values.some(v=>!Number.isFinite(v)||v<=0))return null;
+  const tw=child(pr,ns,"tblW"),ind=child(pr,ns,"tblInd"),jc=child(pr,ns,"jc");
+  const width=Math.max(values.reduce((a,b)=>a+b,0),tw?.getAttributeNS(ns,"type")==="dxa"?number(tw,ns,"w")||0:0);
+  const indent=ind?.getAttributeNS(ns,"type")==="dxa"&&jc?.getAttributeNS(ns,"val")!=="center"?Math.max(0,number(ind,ns,"w")||0):0;
+  return {cols,values,tw,width,target:budget-indent-10};
+}
+export function countWideTables(info,marginMode="adapt"){
+  let wide=0;
+  for(const t of topTables(info.body,info.ns)){
+    const section=sectionOf(t,info.sections);if(!section||section.kind==="a5-portrait")continue;
+    const budget=availableFor(section,info.ns,marginMode);
+    if(budget===null){wide++;continue;}
+    const dims=tableDimensions(t,info.ns,budget);
+    if(!dims||dims.width>dims.target)wide++;
+  }
+  return wide;
+}
+function fitWideTables(doc,body,ns,sections){
+  let adjusted=0;
+  for(const t of topTables(body,ns)){
+    const section=sectionOf(t,sections);if(!section||section.kind==="a5-portrait")continue;
+    const m=section.node&&child(section.node,ns,"pgMar");
+    if(!m)throw Error("Tabla con márgenes implícitos: elige reducción proporcional.");
+    const budget=A5.width-number(m,ns,"left")-number(m,ns,"right")-(number(m,ns,"gutter")||0);
+    const dims=Number.isFinite(budget)?tableDimensions(t,ns,budget):null;
+    if(!dims||dims.target<=0)throw Error("No se puede calcular la anchura de una tabla: elige reducción proporcional.");
+    if(dims.width<=dims.target)continue;
+    // Nested/floating tables require their own layout engine; never silently resize.
+    if(t.getElementsByTagNameNS(ns,"tbl").length||child(child(t,ns,"tblPr"),ns,"tblpPr"))throw Error("Tabla anidada o flotante demasiado ancha: elige reducción proporcional.");
+    const ratio=dims.target/dims.width;
+    for(const [i,col] of dims.cols.entries())put(col,ns,"w",Math.max(1,Math.floor(dims.values[i]*ratio)));
+    const scale=e=>{if(e?.getAttributeNS(ns,"type")!=="dxa")return;const w=number(e,ns,"w");if(Number.isFinite(w)&&w>=0)put(e,ns,"w",w===0?0:Math.max(1,Math.floor(w*ratio)));};
+    scale(dims.tw);
+    for(const tag of ["tcW","wBefore","wAfter"])for(const e of t.getElementsByTagNameNS(ns,tag))scale(e);
+    adjusted++;
+  }
+  return adjusted;
+}
 function xml(bytes,Parser){
   const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   if(/<!DOCTYPE/i.test(text))throw Error("XML con DTD no admitido.");
@@ -65,7 +127,7 @@ export function inspectWord(bytes,unzip,Parser=globalThis.DOMParser){
   return {bytes,entries,doc,ns,body,sections,kind:summarize(sections)};
 }
 export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSerializer){
-  const action=actionFor(info.kind,mode);
+  const wide=countWideTables(info,marginMode),action=actionFor(info.kind,mode,wide);
   if(action==="choose")throw Error("Elige explícitamente cómo tratar este formato.");
   if(action!=="adapt")return {bytes:info.bytes,action};
   if(!["adapt","keep"].includes(marginMode))throw Error("Opción de márgenes no válida.");
@@ -96,9 +158,10 @@ export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSe
       if((Number.isFinite(l)&&Number.isFinite(r)&&l+r+(Number.isFinite(g)?g:0)>=A5.width)||(Number.isFinite(t)&&Number.isFinite(b)&&Math.abs(t)+Math.abs(b)>=A5.height))throw Error("Los márgenes no dejan espacio suficiente en una sección A5.");
     }
   }
+  const adjustedTables=fitWideTables(doc,body,ns,nodes.map((node,i)=>({...info.sections[i],node})));
   const contents=new TextEncoder().encode(new Serializer().serializeToString(doc));
   const result=zip({...info.entries,"word/document.xml":contents},{level:3});
-  return {bytes:result,action};
+  return {bytes:result,action,adjustedTables};
 }
 export function isA5Points(width,height){return paper(width*20,height*20)==="a5-portrait";}
 export const BOOKLET_OPTIONS=Object.freeze({mode:"booklet",input:"single",paper:"a4",range:"",cut:50,margin:0,gutter:0,signature:0,preserveBack:false,marks:false,rtl:false,manual:false,reverseBacks:false,separateSignatures:false,creep:0,numberPages:false});

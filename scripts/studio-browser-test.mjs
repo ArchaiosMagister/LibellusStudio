@@ -50,6 +50,7 @@ async function run(browserType,name){
     await page.setViewportSize({width:820,height:1180});
     await page.locator("#search").fill("extraer texto");assert.equal(await page.locator("[data-tool]:visible").count(),1);await page.locator("#search").clear();
 
+    {
     // Real DOCX ZIP fixtures; both browser engines test detection and XML preservation.
     const wordNs="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const xml=(s)=>new TextEncoder().encode(s);
@@ -86,7 +87,18 @@ async function run(browserType,name){
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("mixtos"));
     assert.ok(await page.locator("#wordPrepare").isDisabled());
     await page.locator("#wordMode").selectOption("adapt");assert.ok(await page.locator("#wordPrepare").isEnabled());
+    // Wide fixed table: auto cannot silently clip; explicit adaptation changes widths.
+    const table='<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="8500"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4250"/><w:gridCol w:w="4250"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>amaveramus</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="4250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>ἄνθρωπος</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+    await page.locator("#wordFile").setInputFiles(wordFile(wordFixture(11906,16838,table)));
+    await page.waitForFunction(()=>document.querySelector("#wordDecision").textContent.includes("desbordar"));
+    assert.ok(await page.locator("#wordPrepare").isDisabled());
+    await page.locator("#wordMode").selectOption("adapt");
+    await page.locator("#wordPrepare").click();
+    const [adjustedWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+    const adjustedXml=new TextDecoder().decode(unzipSync(new Uint8Array(await readFile(await adjustedWord.path())))["word/document.xml"]);
+    assert.doesNotMatch(adjustedXml,/w:w="8500"/);assert.match(adjustedXml,/amaveramus/);assert.match(adjustedXml,/ἄνθρωπος/);
     await page.locator("#homeButton").click();
+    }
 
     const openFocused=async tool=>{
       if(await page.locator("#homeButton").isVisible())await page.locator("#homeButton").click();
