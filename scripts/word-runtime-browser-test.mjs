@@ -8,13 +8,14 @@ import {execFileSync} from "node:child_process";
 import {chromium,webkit} from "playwright";
 import {PDFDocument} from "pdf-lib";
 import {zipSync,unzipSync} from "fflate";
-const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=resolve(clientWord?"dist-word-beta":"dist-studio"),prefix=clientWord?"/LibellusStudio/word-beta/":"/LibellusStudio/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
+const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",wordStable=clientWord&&process.env.LIBELLUS_WORD_STABLE==="1",wordBeta=clientWord&&!wordStable,root=resolve(wordBeta?"dist-word-beta":"dist-studio"),prefix=wordBeta?"/LibellusStudio/word-beta/":"/LibellusStudio/",betaPrefix="/LibellusStudio/word-beta/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
 const types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".json":"application/json",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".data":"application/octet-stream",".otf":"font/otf"};
 const reqs=[];
 const server=createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,"http://localhost");if(!u.pathname.startsWith(prefix)){res.writeHead(404).end();return;}
-    const p=resolve(root,decodeURIComponent(u.pathname.slice(prefix.length))||"index.html");if(!p.startsWith(root+sep)){res.writeHead(403).end();return;}
+    const useBeta=wordStable&&u.pathname.startsWith(betaPrefix),folder=useBeta?resolve("dist-word-beta"):root,base=useBeta?betaPrefix:prefix;
+    const p=resolve(folder,decodeURIComponent(u.pathname.slice(base.length))||"index.html");if(!p.startsWith(folder+sep)){res.writeHead(403).end();return;}
     reqs.push(u.pathname);
     // Stream heavy responses; never buffer 140 MiB in the HTTP test server.
     const {createReadStream}=await import("node:fs"),{stat}=await import("node:fs/promises"),s=await stat(p);
@@ -50,6 +51,7 @@ async function run(type,name){
   page.on("worker",w=>console.log(name,"worker",w.url()));
   try{
     await page.goto(url);await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:120000});
+    if(wordStable){assert.equal(await page.title(),"Libellus Studio");const b=await page.evaluate(async()=>await(await fetch("./build-info.json")).json());assert.equal(b.version,"1.1.0");assert.equal(b.qpdf,"12.4.3");}
     assert.ok(!reqs.some(u=>/vendor\/word\/wasm\//.test(u)),"Word binaries fetched during normal PWA startup");
     await page.locator('[data-tool="word"]').click();
     await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
@@ -60,6 +62,9 @@ async function run(type,name){
     const upstream="https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz",downloads=[];
     context.on("request",r=>{if(r.url()===upstream)downloads.push({method:r.method(),url:r.url()});});
     if(clientWord){
+      // Checking is asynchronous, especially for WebKit Cache Storage. A
+      // clean install must resolve to missing, not merely start as false.
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus==="missing",{},{timeout:20000});
       assert.ok(await page.locator("#wordManual").evaluate(el=>!el.open));
       await page.locator("#wordManual summary").click();
       assert.ok(await page.locator("#wordPackagePanel").isVisible());
@@ -76,7 +81,12 @@ async function run(type,name){
       await page.waitForFunction(()=>document.querySelector("#wordFontInfo").textContent.includes("4 archivo"));
       await page.locator("#wordFile").setInputFiles({name:label+".docx",mimeType:mime,buffer:fixture});
       await page.waitForFunction(expected=>document.querySelector("#wordDetected").textContent.includes(expected),a5?"A5 vertical":"A4 vertical");
-      if(clientWord)assert.match(await page.locator("#wordConvert").textContent(),label==="a5"?/Instalar motor y convertir/:/Convertir y generar folleto/);
+      if(clientWord){
+        const expected=label==="a5"?"missing":"ready";
+        await page.waitForFunction(state=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus===state,expected,{timeout:20000}).catch(async e=>{console.log(name,"runtime readiness",await page.locator("#wordEngineInfo").textContent());throw e;});
+        assert.match(await page.locator("#wordConvert").textContent(),expected==="missing"?/Instalar motor y convertir/:/Convertir y generar folleto/);
+        assert.ok(await page.locator("#wordConvert").isEnabled());
+      }
       await page.locator("#wordConvert").click();
       const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
       try{
@@ -145,10 +155,42 @@ async function run(type,name){
       assert.match(policy,/connect-src [^;]*\/soffice\.wasm [^;]*\/soffice\.data;/);
     }
     const heavy=reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length;if(clientWord)assert.equal(heavy,0);else assert.ok(heavy>=4);
+    if(wordStable){
+      // Emulate an existing beta install using the exact bytes that passed
+      // the real importer above, moved to the former scope's cache keys.
+      // No fake engine assets and no second download.
+      const migration=await page.evaluate(async()=>{
+        const b=await(await fetch("./build-info.json")).json(),scope=new URL("./",location.href).href,oldScope=new URL("word-beta/",scope).href;
+        const prefix="archaiosmagister-libellus-word-runtime-",ownName=prefix+scope+"-"+b.word,oldName=prefix+oldScope+"-"+b.word;
+        const own=await caches.open(ownName),old=await caches.open(oldName),keys=await own.keys();
+        if(keys.length!==5)throw Error("Missing verified engine assets");
+        for(const key of keys){
+          const response=await own.match(key),target=new URL(key.url.slice(scope.length),oldScope);
+          await old.put(target,response);
+        }
+        await caches.delete(ownName);
+        return {oldName,count:(await old.keys()).length};
+      });
+      assert.equal(migration.count,5);
+      // The former beta route must keep its own identity and scope.
+      const betaPage=await context.newPage();await betaPage.goto(new URL("word-beta/",url).href);
+      await betaPage.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith("/word-beta/sw.js"),{},{timeout:120000});
+      assert.equal(await betaPage.title(),"Libellus Word beta");
+      assert.ok(await betaPage.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();return r.scope.endsWith("/word-beta/");}));
+      await betaPage.close();
+      console.log(name+": verified previous beta engine cache available for stable reuse");
+    }
     await context.setOffline(true);
     await page.locator("#homeButton").click();await page.reload();
     await page.locator('[data-tool="word"]').click();await page.waitForFunction(()=>document.querySelector("#wordFile").onchange);
     assert.ok(await page.evaluate(()=>crossOriginIsolated));
+    if(clientWord){
+      // Must discover the verified beta cache before any conversion or
+      // new network download, even if the user selects a DOCX immediately.
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus==="ready",{},{timeout:20000}).catch(async e=>{console.log(name,"offline runtime readiness",await page.locator("#wordEngineInfo").textContent());throw e;});
+      assert.match(await page.locator("#wordEngineInfo").textContent(),/Motor Word instalado/);
+      assert.equal(downloads.length,1);
+    }
     await convert(false,"a4-offline");
     // All three layouts from the very same A4 source, while still offline.
     const beforeMode=await page.locator("#wordMode").inputValue(),beforeMargins=await page.locator("#wordMargins").inputValue();
@@ -181,6 +223,7 @@ async function run(type,name){
     assert.deepEqual(runtimeAborts,[]);
     console.log(name+" lifecycle",JSON.stringify(lifecycle));
     if(clientWord)assert.equal(downloads.length,1,"Offline conversion must not download the package again");
+    if(wordStable){const cached=await page.evaluate(async()=>{const b=await(await fetch("./build-info.json")).json(),scope=new URL("./",location.href).href,old="archaiosmagister-libellus-word-runtime-"+new URL("word-beta/",scope).href+"-"+b.word;return (await caches.keys()).includes(old);});assert.ok(cached,"Stable must not delete the former beta runtime cache");console.log(name+": stable offline conversion reused verified beta cache");}
     assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
     assert.deepEqual(errors,[]);
     console.log(name+": Word WASM direct conversion, real A5/A4 and offline verified");

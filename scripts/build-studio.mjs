@@ -4,7 +4,7 @@ import {cp,mkdir,readFile,writeFile,rm,readdir,rename,access} from "node:fs/prom
 import {createHash} from "node:crypto";
 import {Resvg} from "@resvg/resvg-js";
 import {patchActualText} from "./patch-pdfjs-actualtext.mjs";
-const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",root=clientWord?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=clientWord?"1.0.2-beta.5":"1.0.3";
+const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",wordStable=clientWord&&process.env.LIBELLUS_WORD_STABLE==="1",wordBeta=clientWord&&!wordStable,root=wordBeta?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=wordStable?"1.1.0":wordBeta?"1.1.0-compat.1":"1.0.3";
 await rm(root,{recursive:true,force:true});await cp("studio",root,{recursive:true});
 await cp("dist/assets/"+stable.build+"/vendor",root+"/vendor",{recursive:true});
 // Preserve the pinned upstream reader everywhere except this Studio worker.
@@ -16,8 +16,8 @@ for(const style of ["bold","italic","bolditalic"]){
   const file="texgyrepagella-"+style+".otf";
   await cp((process.env.LIBELLUS_PAGELLA_DIR||"/usr/share/texmf/fonts/opentype/public/tex-gyre")+"/"+file,root+"/vendor/fonts/"+file).catch(e=>{if(e.code!=="ENOENT")throw e;});
 }
-// Optional experimental runtime, provided separately from a pinned, vetted package.
-// No remote CDN and no change to default production or offline pre-cache.
+// Pinned local-install runtime. Production distributes only its inventory;
+// the original upstream package is fetched by the user on the device.
 const wordDir=process.env.LIBELLUS_WORD_DIR;
 if(clientWord&&!wordDir)throw Error("Client Word build requires the verified upstream package to generate its inventory.");
 let wordRuntime=null;
@@ -43,16 +43,18 @@ if(wordDir){
     if(bytes.length<100)throw Error("Invalid Word runtime file: "+path);
     if(!clientWord)await cp(wordDir+"/"+path,root+"/vendor/word/"+path);files.push({path,bytes:bytes.length,sha256});
   }
-  wordRuntime={version:"2.7.2",delivery:clientWord?"local-package":"hosted-lab",hash:createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0,24),files};
+  wordRuntime={version:"2.7.2",delivery:clientWord?"local-package":"hosted-lab",reuseBeta:wordStable,hash:createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0,24),files};
   await writeFile(root+"/vendor/word/runtime.json",JSON.stringify(wordRuntime,null,2)+"\n");
   const license=(await readdir(wordDir)).find(p=>/^license(?:\.(?:txt|md))?$/i.test(p));
   if(license&&!clientWord)await cp(wordDir+"/"+license,root+"/vendor/word/LICENSE");
   if(!clientWord)await writeFile(root+"/vendor/word/PROVENANCE.txt","Laboratory only; not a redistribution approval.\n@matbee/libreoffice-converter 2.7.2, declared MPL-2.0.\nSource: https://github.com/matbeedotcom/libreoffice-document-converter/tree/v2.7.2\nUpstream tagged tree b72a3d584bc28c5111afafcf25def7a24fb5fcb0.\nWASM/data checked against tagged Git LFS SHA-256, JS loaders against Git blobs.\n");
   let html=await readFile(root+"/index.html","utf8");html=html.replace('data-word-engine="unavailable"','data-word-engine="2.7.2" data-word-delivery="'+wordRuntime.delivery+'"');
-  if(clientWord){
+  if(wordBeta){
     html=html.replace("<title>Libellus Studio</title>","<title>Libellus Word beta</title>").replace("<h1>Libellus <span>Studio</span></h1><p>Herramientas PDF</p>","<h1>Libellus <span>Word beta</span></h1><p>Prueba de conversión local · no sustituye Studio</p>").replaceAll("libellus-studio:v1:","libellus-word-beta:v1:");
     const app=await readFile(root+"/app.mjs","utf8");await writeFile(root+"/app.mjs",app.replaceAll("libellus-studio:v1:","libellus-word-beta:v1:"));
     const manifest=JSON.parse(await readFile(root+"/manifest.webmanifest","utf8"));Object.assign(manifest,{name:"Libellus Word beta",short_name:"Libellus Word",id:"./libellus-word-beta"});await writeFile(root+"/manifest.webmanifest",JSON.stringify(manifest,null,2));
+  }
+  if(clientWord){
     await writeFile(root+"/vendor/word/PROVENANCE.txt","Client installation only. No upstream executable, font or binary is redistributed by Libellus. The local package is obtained independently from the original npm publisher.\nSource: https://github.com/matbeedotcom/libreoffice-document-converter/tree/v2.7.2\nUpstream declares MPL-2.0. Corresponding binary source and complete third-party notices not independently certified.\n");
   }
   await writeFile(root+"/index.html",html);
@@ -81,7 +83,7 @@ for(const p of ["core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","nu
 const printModule=await readFile(root+"/pdf.mjs","utf8");
 await writeFile(root+"/pdf.mjs",printModule.replace("subset:info.subset","subset:info.subset&&new DataView(options.fontBytes.buffer,options.fontBytes.byteOffset,options.fontBytes.byteLength).getUint32(0)!==0x4f54544f"));
 const fontModule=await readFile(root+"/fonts.mjs","utf8");
-await writeFile(root+"/fonts.mjs",fontModule.replace("archaiosmagister-libellus-local-font",clientWord?"archaiosmagister-libellus-word-beta-local-font":"archaiosmagister-libellus-studio-local-font"));
+await writeFile(root+"/fonts.mjs",fontModule.replace("archaiosmagister-libellus-local-font",wordBeta?"archaiosmagister-libellus-word-beta-local-font":"archaiosmagister-libellus-studio-local-font"));
 for(const p of ["edits.mjs","annotation.mjs"]){const module=await readFile(root+"/"+p,"utf8");await writeFile(root+"/"+p,module.replaceAll("../src/","./"));}
 for(const [file,out] of [["icon.svg","icon.svg"],["icon-maskable.svg","icon-maskable.svg"]]){
   const svg=(await readFile("src/"+file,"utf8")).replace("</svg>",'<g transform="translate(119 112)"><rect width="34" height="34" rx="8" fill="#6d1421" stroke="#fff1d3" stroke-width="2"/><path d="M22 9c-10-6-18 2-9 7l7 3c8 5-3 13-12 6" fill="none" stroke="#fff1d3" stroke-width="3" stroke-linecap="round"/></g></svg>');
@@ -105,11 +107,12 @@ for(const p of ["./app.mjs","./style.css","./vendor/pdf-lib.min.js","./vendor/fo
 const manifest=JSON.parse(await readFile(root+"/manifest.webmanifest","utf8"));for(const i of manifest.icons)i.src="./"+asset+"/"+i.src.slice(2);await writeFile(root+"/manifest.webmanifest",JSON.stringify(manifest,null,2)+"\n");
 await writeFile(root+"/build-info.json",JSON.stringify({name:"Libellus Studio",version,build:id,engine:stable.version,qpdf:qpdfDir?"12.4.3":null,word:wordRuntime?.hash||null,wordDelivery:wordRuntime?.delivery||null},null,2)+"\n");
 const assets=["./",...(await all(root)).sort().filter(p=>p!==".nojekyll"&&p!=="sw.js"&&(!p.startsWith(asset+"/vendor/word/")||p.endsWith("/runtime.json"))).map(p=>"./"+p),"./release-manifest.json"];
-let sw=(await readFile("src/sw.js","utf8")).replace("archaiosmagister-libellus-",clientWord?"archaiosmagister-libellus-word-beta-":"archaiosmagister-libellus-studio-").replace("BUILD_HASH",id).replace("BUILD_ASSETS",JSON.stringify(assets));
+let sw=(await readFile("src/sw.js","utf8")).replace("archaiosmagister-libellus-",wordBeta?"archaiosmagister-libellus-word-beta-":"archaiosmagister-libellus-studio-").replace("BUILD_HASH",id).replace("BUILD_ASSETS",JSON.stringify(assets));
 const studioStatus = 'self.addEventListener("message",event=>{if(event.data?.type!=="STUDIO_OFFLINE_STATUS"||!event.ports?.[0])return;event.waitUntil((async()=>{const cache=await caches.open(CACHE),keys=new Set((await cache.keys()).map(request=>request.url));const missing=ASSETS.filter(p=>!keys.has(new URL(p,SCOPE).href));event.ports[0].postMessage({build:CACHE.slice(PREFIX.length),ready:missing.length===0,total:ASSETS.length,missing:missing.length});})());});';
 if(wordRuntime){
-  // Only the laboratory build re-serves its own same-origin responses with
-  // isolation headers; the normal PWA service worker is unchanged.
+  // Isolation headers apply only inside this PWA scope. Exclude the nested
+  // compatibility PWA so its own service worker remains independent.
+  if(wordStable)sw=sw.replace("  event.respondWith((async()=>{","  if(u.pathname.startsWith(scope.pathname+\"word-beta/\"))return;\n  event.respondWith((async()=>{");
   sw=sw.replace("    const current=await caches.open(CACHE);","    const word=wordAssets.get(u.href);if(word)return await wordAsset(event.request,word);\n    const current=await caches.open(CACHE);");
   sw=sw.replace("  })());\n});\n","  })().then(response=>wordIsolation(response,event.request)));\n});\n");
   sw+="\nconst WORD_RUNTIME="+JSON.stringify({...wordRuntime,base:"./"+asset+"/vendor/word/"})+";\n"+await readFile("scripts/word-runtime-sw.js","utf8");

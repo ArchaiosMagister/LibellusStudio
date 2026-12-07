@@ -44,6 +44,11 @@ async function run(browserType,name){
   try{
     const stable=await context.newPage();await stable.goto(origin+"/Libellus/");await stable.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:90000});assert.equal(await stable.title(),"Libellus");
     await page.goto(url);assert.equal(await page.title(),"Libellus Studio");
+    if(studioBuild.wordDelivery==="local-package"){
+      await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:120000});
+      if(!await page.evaluate(()=>crossOriginIsolated))await page.reload();
+      await page.waitForFunction(()=>crossOriginIsolated&&!!navigator.serviceWorker.controller,{},{timeout:120000});
+    }
     await page.setViewportSize({width:320,height:780});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"home overflow at 320px");
     assert.ok(await page.evaluate(()=>parseFloat(getComputedStyle(document.querySelector("main")).paddingTop)>=44),"safe-area clearance");
@@ -77,9 +82,16 @@ async function run(browserType,name){
     const wordFile=(buffer)=>({name:"fixture.docx",mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",buffer});
     await page.locator('[data-tool="word"]').click();
     await page.waitForFunction(()=>!document.querySelector("#wordWorkspace").hidden&&document.querySelector("#wordFile").onchange);
+    if(studioBuild.wordDelivery==="local-package"){
+      assert.ok(await page.locator("#wordBetaLink").isHidden());
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.wordRuntimeStatus==="missing",{},{timeout:20000});
+      assert.ok(await page.locator("#wordManual").evaluate(x=>!x.open));
+      await page.locator("#wordManual summary").click();
+    }
     const a4=wordFixture(11906,16838),a5=wordFixture(8391,11906);
     await page.locator("#wordFile").setInputFiles(wordFile(a4));
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A4 vertical"));
+    if(studioBuild.wordDelivery==="local-package"){assert.ok(await page.locator("#wordConvert").isEnabled());assert.ok(await page.locator("#wordCompare").isEnabled());}
     await page.locator("#wordPrepare").click();
     const [downloadWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
     const adapted=unzipSync(new Uint8Array(await readFile(await downloadWord.path())));
