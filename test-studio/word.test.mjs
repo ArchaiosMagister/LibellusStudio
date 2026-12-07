@@ -72,3 +72,11 @@ test("el parche exige una versión y un ancla inequívocas",()=>{
   assert.throws(()=>patchActualText(source,"6.0.0"));
   assert.throws(()=>patchActualText(source+source,"5.4.624"));
 });
+
+test("la auditoría de presencia admite versalitas latinas sin degradar ligaduras ni griego",()=>{
+  const options={latinCaseInsensitive:true};
+  assert.deepEqual(missingGlyphs("Appendix grammaticæ","APPENDIX GRAMMATICÆ",false,options),[]);
+  assert.deepEqual(missingGlyphs("Appendix grammaticæ","APPENDIX GRAMMATICÆ",true,options),[]);
+  assert.deepEqual(missingGlyphs("æ œ ἄ ό ᾧ","AE OE α ο ω",true,options),[{glyph:"æ",missing:1},{glyph:"œ",missing:1},{glyph:"ἄ",missing:1},{glyph:"ό",missing:1},{glyph:"ᾧ",missing:1}]);
+  assert.deepEqual(missingGlyphs("æ","Æ",true),[{glyph:"æ",missing:1}]);
+});

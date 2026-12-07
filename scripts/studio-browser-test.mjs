@@ -58,12 +58,12 @@ async function run(browserType,name){
     semanticPage.pushOperators(PDFOperator.of("BDC",[PDFName.of("Span"),marked]));
     semanticPage.drawText("o",{x:50,y:500,size:12});
     semanticPage.pushOperators(PDFOperator.of("EMC"));
-    semanticPage.drawText("Latin",{x:50,y:470,size:12});
+    semanticPage.drawText("APPENDIX GRAMMATICÆ",{x:50,y:470,size:12});
     const semanticBytes=Array.from(await semanticDoc.save());
     const report=await page.evaluate(async data=>{
       const build=await(await fetch("./build-info.json")).json(),base=new URL("./assets/"+build.build+"/",location.href);
       const {auditWordPDF}=await import(new URL("word-audit.mjs",base).href);
-      return auditWordPDF(new Uint8Array(data),"ό Latin");
+      return auditWordPDF(new Uint8Array(data),"ό Appendix grammaticæ");
     },semanticBytes);
     assert.deepEqual(report.warnings,[]);assert.equal(report.actualTextSpans,1);assert.equal(report.loss,0);
     // Real DOCX ZIP fixtures; both browser engines test detection and XML preservation.

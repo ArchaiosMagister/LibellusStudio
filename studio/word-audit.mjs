@@ -25,8 +25,8 @@ export async function auditWordPDF(bytes,sourceText,check=()=>{}){
         if(bad)clipped.push(i+1);if(!glyphCounts(text).size)empty.push(i+1);parts.push(text);
       }finally{p.cleanup();}
     }
-    const text=parts.join("\n"),missing=missingGlyphs(sourceText,text,true),all=missingGlyphs(sourceText,text,false);
-    const total=[...glyphCounts(sourceText).values()].reduce((a,b)=>a+b,0),loss=all.reduce((a,b)=>a+b.missing,0);
+    const options={latinCaseInsensitive:true},text=parts.join("\n"),missing=missingGlyphs(sourceText,text,true,options),all=missingGlyphs(sourceText,text,false,options);
+    const total=[...glyphCounts(sourceText,false,options).values()].reduce((a,b)=>a+b,0),loss=all.reduce((a,b)=>a+b.missing,0);
     const warnings=[...semanticWarnings];
     if(clipped.length)warnings.push("Texto fuera de los límites en las páginas "+clipped.slice(0,20).join(", ")+(clipped.length>20?"…":"")+".");
     if(missing.length)warnings.push("Posible pérdida o sustitución de caracteres clásicos: "+missing.slice(0,12).map(x=>x.glyph+" ("+x.missing+")").join(", ")+".");

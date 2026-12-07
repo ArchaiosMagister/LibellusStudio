@@ -195,16 +195,20 @@ export function prepareWord(info,mode,marginMode,zip,Serializer=globalThis.XMLSe
 }
 // Use a multiset rather than a substring so line breaks and paragraph ordering
 // do not create false positives. Extra text (folios, repeated headers) is OK.
-export function glyphCounts(text,specialOnly=false){
+export function glyphCounts(text,specialOnly=false,{latinCaseInsensitive=false}={}){
   const m=new Map();
   for(const c of String(text).normalize("NFC")){
     if(!(specialOnly?/[æÆœŒ\p{Script=Greek}]/u.test(c):/\p{L}/u.test(c)))continue;
-    m.set(c,(m.get(c)||0)+1);
+    // Word small caps / all caps may legitimately expose uppercase Latin
+    // characters in PDF text. The presence audit does not judge capitalization.
+    // Do not fold Greek, expand ligatures or remove any diacritics.
+    const key=latinCaseInsensitive&&/\p{Script=Latin}/u.test(c)?c.toLowerCase().normalize("NFC"):c;
+    m.set(key,(m.get(key)||0)+1);
   }
   return m;
 }
-export function missingGlyphs(expected,actual,specialOnly=false){
-  const want=glyphCounts(expected,specialOnly),have=glyphCounts(actual,specialOnly);
+export function missingGlyphs(expected,actual,specialOnly=false,options={}){
+  const want=glyphCounts(expected,specialOnly,options),have=glyphCounts(actual,specialOnly,options);
   return [...want].map(([glyph,count])=>({glyph,missing:Math.max(0,count-(have.get(glyph)||0))})).filter(x=>x.missing>0);
 }
 export function isA5Points(width,height){return paper(width*20,height*20)==="a5-portrait";}
