@@ -3,6 +3,8 @@ import {readFile,readdir,lstat} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {resolve,sep} from "node:path";
 const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",wordStable=clientWord&&process.env.LIBELLUS_WORD_STABLE==="1",wordBeta=clientWord&&!wordStable,root=resolve(wordBeta?"dist-word-beta":"dist-studio"),load=p=>readFile(root+"/"+p),info=JSON.parse(await load("build-info.json")),manifest=JSON.parse(await load("release-manifest.json")),pwa=JSON.parse(await load("manifest.webmanifest")),html=(await load("index.html")).toString(),sw=(await load("sw.js")).toString();
+assert.equal(html.match(/<span id="studioVersion">([^<]+)<\/span>/)?.[1],"Procesamiento local · Studio "+info.version,"Visible version must match build-info.json");
+assert.ok(!html.includes("__STUDIO_VERSION__"),"Unresolved version marker");
 assert.equal(info.name,"Libellus Studio");assert.equal(info.build,manifest.build);assert.equal(info.version,manifest.version);assert.equal(info.qpdf,manifest.qpdf);assert.equal(info.word,manifest.word);assert.equal(info.wordDelivery,manifest.wordDelivery);assert.match(info.build,/^[a-f0-9]{20}$/);
 assert.equal(pwa.id,wordBeta?"./libellus-word-beta":"./libellus-studio");assert.equal(pwa.name,wordBeta?"Libellus Word beta":"Libellus Studio");assert.equal(pwa.scope,"./");assert.equal(pwa.start_url,"./");assert.ok(pwa.icons.every(i=>i.src.startsWith("./assets/"+info.build+"/")));
 assert.ok(sw.includes(wordBeta?'archaiosmagister-libellus-word-beta-':'archaiosmagister-libellus-studio-'));assert.ok(sw.includes("STUDIO_OFFLINE_STATUS"));assert.ok(sw.includes("./release-manifest.json"));
