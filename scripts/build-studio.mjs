@@ -93,6 +93,11 @@ const icon=await readFile(root+"/icon.svg");for(const size of [180,192,512])awai
 await writeFile(root+"/icon-maskable-512.png",new Resvg(await readFile(root+"/icon-maskable.svg"),{fitTo:{mode:"width",value:512}}).render().asPng());
 await writeFile(root+"/.nojekyll","");
 async function all(dir,prefix=""){const result=[];for(const f of await readdir(dir,{withFileTypes:true})){const p=prefix+f.name;if(f.isDirectory())result.push(...await all(dir+"/"+f.name,p+"/"));else result.push(p);}return result;}
+// Resolve the displayed version from the same source as both build manifests.
+const versionToken="__STUDIO_VERSION__",versionPath=root+"/index.html";
+const versionTemplate=await readFile(versionPath,"utf8");
+if(versionTemplate.split(versionToken).length!==2)throw Error("Expected exactly one Studio version marker.");
+await writeFile(versionPath,versionTemplate.replace(versionToken,version));
 const hash=createHash("sha256");for(const p of (await all(root)).sort()){hash.update(p);hash.update(await readFile(root+"/"+p));}hash.update(await readFile("scripts/build-studio.mjs"));hash.update(await readFile("src/sw.js"));if(wordRuntime)hash.update(await readFile("scripts/word-runtime-sw.js"));
 const id=hash.digest("hex").slice(0,20),asset="assets/"+id;await mkdir(root+"/"+asset,{recursive:true});
 for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-tables.mjs","word-ui.mjs","word-runtime.mjs","word-package.mjs","word-audit.mjs","pdf-actualtext.mjs","number-audit.mjs","style.css","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
