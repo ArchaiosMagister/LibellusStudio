@@ -3,7 +3,7 @@ import {unzipSync,zipSync} from "./vendor/fflate.mjs";
 import {inspectWord,prepareWord,actionFor,countWideTables,isA5Points,BOOKLET_OPTIONS,WORD_COMPARISONS,canCompareWord} from "./word-core.mjs";
 import {generate,geometry,makePlan} from "./pdf.mjs";
 import {embeddingFlags} from "./fonts.mjs";
-import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,importWordPackage,createWordWorker} from "./word-runtime.mjs";
+import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,importWordPackage,convertWordBytes} from "./word-runtime.mjs";
 const $=id=>document.getElementById(id);
 const labels={"a4-portrait":"A4 vertical","a5-portrait":"A5 vertical","a4-landscape":"A4 horizontal","a5-landscape":"A5 horizontal","mixed":"Tamaños u orientaciones mixtos","other":"Otro formato","unknown":"Tamaño no declarado"};
 const mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -156,14 +156,22 @@ async function ensureWordEngine(token,signal){
 
 }
 async function convertPrepared(p,token,signal){
-    status("Iniciando motor local de Word…");
-    const converter=createWordWorker(fonts.map(({filename,data})=>({filename,data})),i=>{if(token===epoch&&Number.isFinite(i.percent))status("Convirtiendo Word: "+Math.round(i.percent)+" %");});
-    const abort=()=>converter.close(Error("Operación cancelada."));signal.addEventListener("abort",abort,{once:true});
-    let pdf;
-    try{await converter.initialize();assertCurrent(token);status("Convirtiendo a PDF…");pdf=await converter.convert(p.bytes);assertCurrent(token);}
-    finally{signal.removeEventListener("abort",abort);converter.close();}
-
-    return pdf;
+    const pdf=await convertWordBytes(p.bytes,{
+      fonts:fonts.map(({filename,data})=>({filename,data})),signal,
+      onProgress:i=>{
+        if(token!==epoch||!Number.isFinite(i.percent))return;
+        status((i.operation==="init"?"Iniciando motor Word: ":"Convirtiendo Word: ")+Math.round(i.percent)+" %");
+      },
+      onState:({stage,attempt,graceful})=>{
+        if(token!==epoch)return;
+        if(stage==="init")status("Iniciando motor local de Word"+(attempt===2?" (segundo intento)":"")+"…");
+        else if(stage==="convert")status("Convirtiendo a PDF…");
+        else if(stage==="retry"){console.info("Libellus Word: reintento de inicialización");status("Reiniciando el motor tras un bloqueo de arranque…");}
+        else if(stage==="dispose")status("Cerrando motor Word y liberando memoria…");
+        else if(stage==="disposed")console.info("Libellus Word: cierre "+(graceful?"confirmado":"forzado"));
+      }
+    });
+    assertCurrent(token);return pdf;
 }
 // Process the three layouts sequentially, releasing the heavy converter
 // before auditing/embedding each PDF. Never retain three PDFDocument trees.

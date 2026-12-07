@@ -43,7 +43,8 @@ async function run(type,name){
   reqs.length=0;
   const browser=await type.launch({headless:true}),context=await browser.newContext({acceptDownloads:true}),page=await context.newPage(),errors=[];
   page.on("pageerror",e=>{errors.push(e.message);console.log(name,"page error",e.message.slice(-1800));});
-  context.on("console",m=>console.log(name,m.type(),m.text().slice(0,2000)));
+  const lifecycle=[];
+  context.on("console",m=>{console.log(name,m.type(),m.text().slice(0,2000));if(m.text().startsWith("Libellus Word: "))lifecycle.push(m.text());});
   context.on("requestfailed",r=>console.log(name,"request failed",r.url(),r.failure()?.errorText));
   context.on("response",r=>{if(r.status()>=400||/vendor\/word\/wasm\//.test(r.url()))console.log(name,"response",r.status(),r.url());});
   page.on("worker",w=>console.log(name,"worker",w.url()));
@@ -152,7 +153,7 @@ async function run(type,name){
     // All three layouts from the very same A4 source, while still offline.
     const beforeMode=await page.locator("#wordMode").inputValue(),beforeMargins=await page.locator("#wordMargins").inputValue();
     await page.locator("#wordCompare").click();
-    await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.startsWith("3 de 3 versiones de lectura")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:420000});
+    await page.waitForFunction(()=>/^\d de 3 versiones de lectura/.test(document.querySelector("#wordStatus").textContent)||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:420000});
     assert.match(await page.locator("#wordStatus").textContent(),/3 de 3 versiones de lectura · 3 folletos A4/);
     assert.equal(await page.locator("#wordMode").inputValue(),beforeMode);assert.equal(await page.locator("#wordMargins").inputValue(),beforeMargins);
     const cards=page.locator("#wordComparisons [data-word-variant]");assert.equal(await cards.count(),3);
@@ -173,6 +174,10 @@ async function run(type,name){
     const positions=keys.map(k=>execFileSync("pdftotext",["-bbox",qa+"/"+name+"-"+k,"-"],{encoding:"utf8"}).match(/<word xMin="([^"]+)" yMin="([^"]+)" xMax="([^"]+)" yMax="([^"]+)">Cæsar<\/word>/)?.slice(1).map(Number));
     assert.ok(positions.every(p=>p?.length===4));assert.equal(new Set(positions.map(p=>p.map(x=>x.toFixed(2)).join(","))).size,3);
     console.log(name+": three distinct A4 booklet layouts in one offline ZIP");
+    // All five actual conversions must close their own engine (including the
+    // three batch variants). Do not count retries as successful conversions.
+    assert.equal(lifecycle.filter(s=>s.startsWith("Libellus Word: cierre ")).length,5);
+    console.log(name+" lifecycle",JSON.stringify(lifecycle));
     if(clientWord)assert.equal(downloads.length,1,"Offline conversion must not download the package again");
     assert.equal(reqs.filter(u=>/vendor\/word\/wasm\//.test(u)).length,heavy,"Offline conversion accessed the network");
     assert.deepEqual(errors,[]);
