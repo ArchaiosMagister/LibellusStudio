@@ -388,7 +388,7 @@ main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand 
 #wordWorkspace .word-actions{border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
 #wordWorkspace .word-output{min-width:0}
 #wordWorkspace .word-placeholder{display:none}
-#wordWorkspace .word-output:not(:has(#wordAudit:not(:empty),#wordResults:not(:empty),#wordComparisons:not(:empty),#wordCompareArchive:not(:empty),#wordCompareReview:not([hidden]),#wordPreviewLink:not([hidden]),#wordReview:not([hidden]))){display:none}
+#wordWorkspace .word-output:not(:has(:where(#wordAudit:not(:empty),#wordResults:not(:empty),#wordComparisons:not(:empty),#wordCompareArchive:not(:empty),#wordCompareReview:not([hidden]),#wordPreviewLink:not([hidden]),#wordReview:not([hidden])))){display:none}
 #wordWorkspace .word-inspector .drop{min-height:44px}
 #wordWorkspace #wordEngineInfo,#wordWorkspace #wordDecision{font-size:.82rem;line-height:1.4}
 #workspace .segmented-field .segment-label,#wordWorkspace .segment-label{font-size:.82rem;color:var(--muted)}
@@ -448,3 +448,12 @@ main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand 
 }
 #workspace .annotation-expanded .document-split{align-items:start}
 #workspace #printPreviewPanel.expanded .print-nav>.segmented-field{flex:0 1 300px}
+
+/* Large displays should devote the extra width to the document, not the form.
+   Keep the precise measurements at two columns inside the narrow inspector. */
+@media(min-width:900px){
+  main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden])){max-width:1440px}
+  #workspace[data-layout=focused][data-has-documents=true] #cropOptions .crop-fields,
+  #workspace[data-layout=focused][data-has-documents=true] #watermarkOptions .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #workspace[data-layout=focused][data-has-documents=true] #resizeOptions .fields>label:has(select){grid-column:1/-1}
+}

@@ -35,3 +35,5 @@ Pendiente: distribución documento-ajustes por herramienta y anchura, simplifica
 - Ocho grupos de opciones adicionales (papel, miniaturas, vista de imposición, prueba parcial y OCR), preservando valores y sincronización con perfiles, preferencias y navegación.
 - Corrección de la prueba visual del interruptor; pruebas de teclado, posición de paneles a 1024/390 px, actualización de perfiles y desbordamiento.
 - Inspección estática: mismos IDs y misma secuencia de controles nativos, equilibrio de contenedores HTML y CSS, selectores de prueba actualizados. La ejecución integral de navegador todavía está pendiente.
+
+- Refinamiento: prioridad CSS de los resultados Word y de los campos de medidas; ancho útil máximo de 1440 px. Añadidas comprobaciones Word a 1024 y 390 px. Compilación sintáctica aislada de los tres módulos JS modificados y prueba simulada de los 25 grupos (selección, eventos, teclado, bloqueo y restauración); esto no sustituye la prueba Chromium/WebKit integral.

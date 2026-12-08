@@ -101,6 +101,15 @@ async function run(browserType,name){
     const a4=wordFixture(11906,16838),a5=wordFixture(8391,11906);
     await page.locator("#wordFile").setInputFiles(wordFile(a4));
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A4 vertical"));
+    const wordViewport=page.viewportSize();
+    await page.setViewportSize({width:1024,height:768});
+    assert.ok(await page.locator(".word-output").isVisible(),"Word output placeholder on wide screen");
+    assert.ok(await page.locator(".word-split").evaluate(e=>e.querySelector(".word-output").getBoundingClientRect().left>e.querySelector(".word-inspector").getBoundingClientRect().right));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Word landscape overflow");
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.locator(".word-output").isHidden(),"no empty Word output panel on phone");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Word phone overflow");
+    await page.setViewportSize(wordViewport);
     if(studioBuild.wordDelivery==="local-package"){assert.ok(await page.locator("#wordConvert").isEnabled());assert.ok(await page.locator("#wordCompare").isEnabled());}
     await page.locator("#wordPrepare").click();
     const [downloadWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
