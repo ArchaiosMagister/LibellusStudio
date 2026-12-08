@@ -184,6 +184,14 @@ async function run(browserType,name){
           if(buttons.filter(b=>b.tabIndex===0).length!==(enabled.length?1:0))problems.push(group.dataset.segments+" keyboard tab stop mismatch");
           if(buttons.some(b=>!b.getAttribute("aria-label")||b.disabled!==(select.disabled||Array.from(select.options).find(o=>o.value===b.dataset.value).disabled)))problems.push(group.dataset.segments+" disabled/name mismatch");
         }
+        // Toolbar commands and standalone switches can overflow without
+        // causing document-level scrolling (for example a flex-shrunk primary).
+        for(const e of workspace.querySelectorAll("button:not(.thumbnail):not(.handle):not(.crop-handle),.page-top,.download,.check")){
+          if(!visible(e))continue;
+          const r=e.getBoundingClientRect();
+          if(!r.width||!r.height)continue;
+          if(r.left<boundary.left-3||r.right>boundary.right+3||e.scrollWidth>e.clientWidth+4)problems.push((e.id||e.textContent.trim().slice(0,44))+" clipped");
+        }
         return {problems,width:document.documentElement.scrollWidth,inner:innerWidth};
       });
       assert.deepEqual(result.problems,[],label+" option layout");assert.ok(result.width<=result.inner+2,label+" page overflow");
@@ -231,7 +239,7 @@ async function run(browserType,name){
       if(tool==="annotate")await page.waitForFunction(()=>!document.querySelector("#annotationViewport").hidden&&!document.querySelector("#layoutToggle").disabled,{},{timeout:60000});
       assert.equal(await page.locator(".page-card").count(),3,tool+" retained document");
       assert.deepEqual(await visiblePanels(),panel?[panel]:[],tool+" loaded unrelated options");
-      for(const size of [{width:390,height:844},{width:600,height:900},{width:1024,height:768}]){
+      for(const size of [{width:320,height:780},{width:360,height:800},{width:390,height:844},{width:600,height:900},{width:700,height:900},{width:900,height:768},{width:1024,height:768}]){
         await page.setViewportSize(size);
         await checkOptions(tool+" loaded "+size.width+" dark");
       }
