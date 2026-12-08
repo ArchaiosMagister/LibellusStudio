@@ -27,3 +27,11 @@ Base: 9bf9f970a93a6190a2acdfdf476240f915fcb735 (1.1.2). Rama de trabajo independ
 | Metadatos/marcadores/proteger | Copiar/editar/eliminar propiedades, marcadores editables, contraseña/confirmación/ámbito, disponibilidad del motor y exportación |
 
 Pendiente: distribución documento-ajustes por herramienta y anchura, simplificación de importación/exportación, recorrido completo de estados y avisos, pruebas visuales en 320/390/820/1024/1366 px, iPad Split View, modos claro/OLED y WebKit/Chromium. Comparar resultados PDF con la base y comprobar Word, actualización PWA y offline. No tratar una inspección estática como una validación de navegador.
+
+
+## Segunda intervención
+- Distribución documento/ajustes en edición, imposición, numeración y anotación; miniaturas junto a comandos de organización/selección en pantallas de al menos 900 px. En estrechas se mantiene el orden de lectura, sin barras superpuestas.
+- DOCX: ajustes y acciones de conversión juntos, resultados en panel independiente; no mostrar cajas de resultados vacías en móvil.
+- Ocho grupos de opciones adicionales (papel, miniaturas, vista de imposición, prueba parcial y OCR), preservando valores y sincronización con perfiles, preferencias y navegación.
+- Corrección de la prueba visual del interruptor; pruebas de teclado, posición de paneles a 1024/390 px, actualización de perfiles y desbordamiento.
+- Inspección estática: mismos IDs y misma secuencia de controles nativos, equilibrio de contenedores HTML y CSS, selectores de prueba actualizados. La ejecución integral de navegador todavía está pendiente.

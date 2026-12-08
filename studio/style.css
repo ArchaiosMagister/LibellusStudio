@@ -358,3 +358,93 @@ html[data-theme=dark] #workspace {
 @media(max-width:480px),(any-pointer:coarse){#workspace .annotation-expanded{padding-top:calc(44px + env(safe-area-inset-top,0px))}}
 #workspace .crop-handle{border-radius:50%;transform:translate(-50%,-50%)}
 #workspace .thumbnail{border-radius:3px}
+
+
+/* Document-first layout; combined workspace retains its original reading order. */
+main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header{gap:8px;margin-bottom:10px}
+main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand h1{font-size:1.55rem}
+main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand p{display:none}
+#workspace .workspace-heading{min-width:0}
+#workspace .workspace-heading #counts{margin:2px 0}
+#workspace .document-split,#workspace .workspace-inspector,#workspace .document-stage,#workspace .page-grid-stage,#wordWorkspace .word-split{min-width:0}
+#workspace .document-stage>.preview-placeholder{display:none}
+#workspace .document-stage #editVisual,#workspace .document-stage #numberVisual{margin:0}
+#workspace .document-stage .visual-pair{gap:10px;margin:0}
+#workspace .document-stage .visual-pair>div{min-width:0}
+#workspace .document-stage .visual-pair p{margin:0 0 5px}
+#workspace .document-stage .print-nav,#workspace .document-stage .annotation-history{gap:5px;margin:0 0 6px;padding:0 0 6px}
+#workspace .print-nav>.segmented-field{flex:1 1 100%;min-width:0}
+#workspace .print-nav>.segmented-field .segments>button{flex-basis:76px}
+#workspace .view-tools>.segmented-field{flex:1 1 215px}
+#workspace .view-tools .segments>button{flex-basis:64px}
+#workspace .page-card{border-radius:5px;padding:6px;gap:4px}
+#workspace .pages{gap:9px;margin:10px 0}
+#workspace #resultArea:has(#downloads:empty){display:none}
+#workspace #resultArea:not(:has(#downloads:empty)){border-top:1px solid var(--line)}
+#workspace .import-panel #dropTitle{font-weight:600}
+#workspace .import-panel #dropHint{font-size:.77rem}
+#workspace .import-panel:has(#sourceDetails:not([hidden])) .drop{padding:8px}
+#workspace .import-panel #sourceDetails{margin-top:5px}
+#wordWorkspace .word-actions{border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
+#wordWorkspace .word-output{min-width:0}
+#wordWorkspace .word-placeholder{display:none}
+#wordWorkspace .word-output:not(:has(#wordAudit:not(:empty),#wordResults:not(:empty),#wordComparisons:not(:empty),#wordCompareArchive:not(:empty),#wordCompareReview:not([hidden]),#wordPreviewLink:not([hidden]),#wordReview:not([hidden]))){display:none}
+#wordWorkspace .word-inspector .drop{min-height:44px}
+#wordWorkspace #wordEngineInfo,#wordWorkspace #wordDecision{font-size:.82rem;line-height:1.4}
+#workspace .segmented-field .segment-label,#wordWorkspace .segment-label{font-size:.82rem;color:var(--muted)}
+#workspace .segments>button:focus-visible,#wordWorkspace .segments>button:focus-visible{outline-offset:1px}
+@media(min-width:900px){
+  #workspace[data-layout=focused][data-has-documents=true] .document-split{
+    display:grid;grid-template-columns:minmax(270px,310px) minmax(0,1fr);gap:18px;align-items:start
+  }
+  #workspace[data-layout=focused][data-has-documents=true] .document-split>.workspace-inspector{border-right:1px solid var(--line);padding-right:14px}
+  #workspace[data-layout=focused][data-has-documents=true] .document-stage{min-height:180px;padding:2px 0}
+  #workspace[data-layout=focused][data-has-documents=true] .document-stage:has(>#editVisual[hidden],>#numberVisual[hidden],>#printPreviewPanel[hidden])>.preview-placeholder{
+    display:grid;min-height:200px;place-items:center;margin:0;border:1px dashed var(--line);border-radius:4px;color:var(--muted);font-size:.84rem
+  }
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .fields,
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .checks{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .fields>.segmented-field,
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .checks>.check{grid-column:1/-1}
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .annotation-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .annotation-tools button{justify-content:flex-start;padding:7px}
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .annotation-tools button svg{flex-shrink:0}
+  #workspace[data-layout=focused][data-has-documents=true] .workspace-inspector .action-row>button{flex:1 1 100%;max-width:none;min-width:0}
+  #workspace[data-layout=focused][data-has-documents=true]:is([data-active-tool=organize],[data-active-tool=imagepdf],[data-active-tool=extract]) #editor{
+    display:grid;grid-template-columns:minmax(240px,285px) minmax(0,1fr);gap:16px;align-items:start
+  }
+  #workspace[data-layout=focused]:is([data-active-tool=organize],[data-active-tool=imagepdf],[data-active-tool=extract]) #editor>.commands{
+    min-width:0;border-right:1px solid var(--line);padding:0 12px 0 0
+  }
+  #workspace[data-layout=focused] #editor>.commands .toolbar{gap:5px}
+  #workspace[data-layout=focused] #editor>.commands .toolbar button{font-size:.82rem;padding:6px 8px;flex:1 1 auto}
+  #workspace[data-layout=focused] #editor>.commands .range{min-width:0;flex:1 1 100%}
+  #workspace[data-layout=focused] #editor>.commands .range input{width:100%;max-width:100%}
+  #workspace[data-layout=focused] #editor>.page-grid-stage .pages{margin-top:0}
+  #workspace[data-has-documents=true] .import-panel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5px 14px;align-items:center}
+  #workspace[data-has-documents=true] .import-panel>:is(h3,details){grid-column:1/-1}
+  #workspace[data-has-documents=true] .import-panel>.check{margin:0}
+  #wordWorkspace[data-has-document=true] .word-split{display:grid;grid-template-columns:minmax(300px,390px) minmax(0,1fr);gap:14px;align-items:start}
+  #wordWorkspace[data-has-document=true] .word-split .word-output{display:block;min-height:160px}
+  #wordWorkspace[data-has-document=true] .word-output:not(:has(#wordAudit:not(:empty),#wordResults:not(:empty),#wordComparisons:not(:empty),#wordCompareArchive:not(:empty),#wordCompareReview:not([hidden]),#wordPreviewLink:not([hidden]),#wordReview:not([hidden]))) .word-placeholder{display:grid;min-height:100px;place-items:center;color:var(--muted);font-size:.84rem}
+  #wordWorkspace .word-inspector .fields{grid-template-columns:1fr}
+}
+@media(min-width:900px) and (max-width:1050px){
+  #workspace[data-layout=focused] .document-stage .visual-pair{grid-template-columns:1fr}
+}
+@media(max-width:899px){
+  #workspace .document-stage:has(#editVisual:not([hidden]),#numberVisual:not([hidden]),#printPreviewPanel:not([hidden])){margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+}
+@media(max-width:480px){
+  main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand h1{font-size:1.32rem}
+  #workspace .workspace-heading{flex-basis:100%}
+  #workspace .workspace-actions{justify-content:flex-start}
+  #workspace .workspace-actions button{flex:1 1 auto;padding:6px 8px;min-height:44px}
+  #workspace .selection-main .range{flex:1 1 100%}
+  #workspace .view-tools .segmented-field{flex-basis:100%}
+  #workspace .document-stage .visual-pair{grid-template-columns:1fr}
+  #workspace .document-stage .annotation-history button,#workspace .document-stage .print-nav button{padding:6px 8px}
+  #wordWorkspace .word-inspector .fields{grid-template-columns:1fr}
+}
+#workspace .annotation-expanded .document-split{align-items:start}
+#workspace #printPreviewPanel.expanded .print-nav>.segmented-field{flex:0 1 300px}

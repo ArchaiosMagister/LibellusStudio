@@ -92,6 +92,51 @@ const segmentLabels={
     "Predeterminados",
     "Editar",
     "Eliminar"
+  ],
+  "imagePaper": [
+    "A4",
+    "A3",
+    "A5",
+    "Letter",
+    "Original"
+  ],
+  "resizePaper": [
+    "A4",
+    "A3",
+    "A5",
+    "Letter",
+    "Personalizado"
+  ],
+  "paper": [
+    "A4",
+    "A3",
+    "A5",
+    "Letter",
+    "Original"
+  ],
+  "proofCount": [
+    "1 hoja",
+    "2 hojas"
+  ],
+  "thumbSize": [
+    "Pequeñas",
+    "Medianas",
+    "Grandes"
+  ],
+  "printView": [
+    "Impresión",
+    "Esquema",
+    "Plegado"
+  ],
+  "ocrDpi": [
+    "150",
+    "200",
+    "300"
+  ],
+  "ocrPsm": [
+    "Automática",
+    "Bloque",
+    "Disperso"
   ]
 };
 const segmentGroups=[];
@@ -147,7 +192,7 @@ function initSegments(){
         (Math.max(0,index)+(event.key==="ArrowLeft"||event.key==="ArrowUp"?-1:1)+available.length)%available.length;
       event.preventDefault();available[next].focus();choose(available[next]);
     });
-    label.replaceWith(field);select.hidden=true;select.tabIndex=-1;
+    label.replaceWith(field);select.hidden=true;select.tabIndex=-1;select.setAttribute("aria-hidden","true");
     field.append(caption,select,group);
     segmentGroups.push({select,buttons});
     select.addEventListener("change",syncSegments);
@@ -176,7 +221,7 @@ function applyAppearance(){
   const p=accentPalette(appearance.key,appearance.custom,appearance.theme==="dark");
   for(const [key,value] of [["--accent",p.accent],["--soft",p.soft],["--accent-fg",p.button]])root.style.setProperty(key,value);
   $("accent").value=appearance.key;$("customAccent").value=appearance.custom;$("customAccent").hidden=appearance.key!=="custom";
-  $("thumbSize").value=appearance.size;$("pages").dataset.size=appearance.size;
+  $("thumbSize").value=appearance.size;$("pages").dataset.size=appearance.size;syncSegments();
   document.querySelector('meta[name="theme-color"]').content=appearance.theme==="dark"?"#000000":"#f4f4ef";
   try{localStorage.setItem(KEY,JSON.stringify(appearance));}catch{}
 }
@@ -400,6 +445,7 @@ function refreshPrintNav(){
   $("printPrev").disabled=busy||!s||s.index===0;$("printNext").disabled=busy||!s||s.index>=n-1;
   $("printZoomOut").disabled=busy||!s||s.zoom<=1;$("printZoomIn").disabled=busy||!s||s.zoom>=2;
   if(s){$("printView").value=s.view;$("printJump").max=n;$("printJump").value=s.index+1;$("printTotal").textContent=n;$("printZoomReset").textContent=Math.round(s.zoom*100)+" %";}
+  syncSegments();
 }
 function leafLabel(ref){return !ref?"Exterior":!ref.item?"Blanco añadido":"Página "+ref.item.label;}
 async function paintPrint(){
@@ -897,7 +943,7 @@ const toolPanels=["bookmarkPanel","annotationPanel","editPanel","numberPanel","i
 const scopedControls={editPanel:"editScope",conversionPanel:"convertScope",ocrPanel:"ocrScope",securityPanel:"protectScope",interleavePanel:"interleaveScope"};
 function syncWorkspaceLayout(resetPanels=false){
   const t=TOOLS[activeTool],workspace=$("workspace"),organizing=combined||t.organizer;
-  workspace.dataset.layout=combined?"complete":"focused";workspace.dataset.activeTool=activeTool;
+  workspace.dataset.layout=combined?"complete":"focused";workspace.dataset.activeTool=activeTool;workspace.dataset.hasDocuments=String(model.pages.length>0);
   $("workspaceTitle").textContent=t.title;$("workspaceHint").textContent=combined?"":t.hint;$("workspaceHint").hidden=!$("workspaceHint").textContent;
   $("layoutToggle").textContent=combined?"Vista simplificada":"Vista completa";$("layoutToggle").setAttribute("aria-pressed",String(combined));$("layoutToggle").disabled=busy;
   for(const id of toolPanels){
@@ -919,7 +965,7 @@ function syncWorkspaceLayout(resetPanels=false){
   $("saveHint").textContent=t.edit&&!combined?"Se guardan los cambios que hayas aplicado; la vista previa no modifica el documento.":!combined&&activeTool==="interleave"?"Aplica el intercalado antes de guardar.":"";
   $("saveHint").hidden=!$("saveHint").textContent;
   $("dropTitle").textContent=activeTool==="imagepdf"?"Añadir imágenes":activeTool==="interleave"?"Añadir anversos y reversos":"Añadir PDF o imágenes";
-  $("dropHint").textContent=sources.size?"Añadir más archivos a los documentos abiertos":"Selecciona o arrastra archivos";
+  $("dropHint").textContent=sources.size?"Añadir más archivos":"Selecciona o arrastra archivos";
   if(resetPanels){
     $("pageSelectionPanel").open=combined||!!t.pages;
     $("selectionAdvanced").open=combined;$("organizerAdvanced").open=combined;

@@ -169,6 +169,16 @@ async function run(browserType,name){
       });
       assert.deepEqual(result.problems,[],label+" option layout");assert.ok(result.width<=result.inner+2,label+" page overflow");
     };
+
+    const checkDocumentSplit=async(panel,sideBySide)=>{
+      const result=await page.locator("#"+panel+" .document-split").evaluate(e=>{
+        const a=e.querySelector(".workspace-inspector").getBoundingClientRect(),b=e.querySelector(".document-stage").getBoundingClientRect();
+        return {a:{left:a.left,right:a.right,top:a.top,bottom:a.bottom},b:{left:b.left,right:b.right,top:b.top,bottom:b.bottom},width:document.documentElement.scrollWidth,inner:innerWidth};
+      });
+      if(sideBySide)assert.ok(result.b.left>=result.a.right+6,panel+" preview must be beside settings");
+      else assert.ok(result.b.top>=result.a.bottom-1,panel+" preview must follow settings");
+      assert.ok(result.width<=result.inner+2,panel+" document split overflow");
+    };
     const focusedTools={
       organize:null,extract:null,split:"splitPanel",interleave:"interleavePanel",booklet:"bookletPanel",
       crop:"editPanel",resize:"editPanel",watermark:"editPanel",number:"numberPanel",annotate:"annotationPanel",
@@ -205,7 +215,8 @@ async function run(browserType,name){
     await captureOptions("compress-light-tablet");
     await page.setViewportSize({width:320,height:780});await checkOptions("compress light mobile");await captureOptions("compress-light-phone");
     await page.setViewportSize({width:820,height:1180});await page.locator("#theme").click();assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
-    await selectStudioOption(page,"convertScope","selection");
+    await page.locator('[data-segments="convertScope"] button[data-value="all"]').focus();await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator("#convertScope").inputValue(),"selection");assert.equal(await page.locator('[data-segments="convertScope"] button[data-value="selection"]').getAttribute("aria-checked"),"true");
     assert.ok(await page.locator("#pageSelectionPanel").evaluate(e=>e.open));assert.ok(await page.locator("#organizerActions").isHidden());
     await page.locator("#none").click();await page.locator(".page-card input").nth(1).check();
     await page.locator("#convertRun").click();await page.waitForFunction(()=>!document.querySelector("#convertRun").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
@@ -228,6 +239,9 @@ async function run(browserType,name){
     await captureOptions("crop-dark-tablet");
     await selectStudioOption(page,"editScope","selection");await page.locator("#cropLeft").fill("5");await page.locator("#editPreview").click();
     await page.waitForFunction(()=>document.querySelector("#editAfter canvas")&&!document.querySelector("#editPreview").disabled);
+    await page.setViewportSize({width:1024,height:768});await checkDocumentSplit("editPanel",true);await checkOptions("crop landscape");await captureOptions("crop-dark-landscape");
+    await page.setViewportSize({width:390,height:844});await checkDocumentSplit("editPanel",false);await checkOptions("crop phone");
+    await page.setViewportSize({width:820,height:1180});
     await page.locator("#cropLeft").fill("6");
     assert.equal(await page.locator("#editAfter canvas").count(),0);assert.equal(await page.locator("#editBefore canvas").count(),1);
     assert.match(await page.locator("#editAfterState").innerText(),/Ajustes modificados/);
@@ -236,6 +250,8 @@ async function run(browserType,name){
     await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const croppedFocused=await readFocused();assert.equal(croppedFocused.getPage(0).getWidth(),200);assert.ok(Math.abs(croppedFocused.getPage(1).getWidth()-(210-5*72/25.4))<.01);
     await openFocused("booklet");assert.ok(await page.locator("#printCutRow").isHidden());
+    await page.setViewportSize({width:1024,height:768});await checkDocumentSplit("bookletPanel",true);await checkOptions("booklet landscape");
+    await page.setViewportSize({width:820,height:1180});
     assert.ok(!(await page.locator("#printAdvanced").evaluate(e=>e.open)));
     await selectStudioOption(page,"printInput","double");assert.ok(await page.locator("#printCutRow").isVisible());
     await page.locator("#printCut").fill("");
@@ -254,8 +270,8 @@ async function run(browserType,name){
     await page.locator("#calibrate").click();await page.waitForFunction(()=>!document.querySelector("#calibrate").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     assert.equal((await readFocused()).getPageCount(),4);await page.locator("#margin").fill("0");
     await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
-    const checkStyle=await page.locator("#printManualRow").evaluate(e=>({border:getComputedStyle(e).borderColor,accent:getComputedStyle(e.querySelector("input")).accentColor,background:getComputedStyle(e).backgroundColor}));
-    assert.equal(checkStyle.border,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
+    const checkStyle=await page.locator("#printManualRow").evaluate(e=>{const input=e.querySelector("input"),style=getComputedStyle(input);return {checked:input.checked,appearance:style.appearance,track:style.backgroundColor,accent:style.accentColor,background:getComputedStyle(e).backgroundColor};});
+    assert.equal(checkStyle.checked,true);assert.equal(checkStyle.appearance,"none");assert.equal(checkStyle.track,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
     await captureOptions("booklet-advanced-dark-tablet");
     await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
     await openFocused("ocr");await checkOptions("OCR tablet");
@@ -265,6 +281,8 @@ async function run(browserType,name){
     await openFocused("metadata");await selectStudioOption(page,"metaMode","strip");assert.match(await page.locator("#exportSettingsText").innerText(),/Metadatos: eliminar/);
     await openFocused("number");assert.ok(await page.locator("#exportAll").isDisabled());await page.locator("#numberPages").check();assert.match(await page.locator("#exportSettingsText").innerText(),/Numeración activada/);assert.ok(!(await page.locator("#exportAll").isDisabled()));await page.locator("#numberPages").uncheck();
     await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);
+    await page.setViewportSize({width:1024,height:768});assert.ok(await page.locator("#editor").evaluate(e=>e.querySelector(".page-grid-stage").getBoundingClientRect().left>e.querySelector(".commands").getBoundingClientRect().right));await checkOptions("organize landscape");
+    await page.setViewportSize({width:820,height:1180});
     assert.ok((await page.locator(".page-source").nth(1).innerText()).includes("editada"));await page.locator("#undo").click();
     assert.ok(!(await page.locator(".page-source").nth(1).innerText()).includes("editada"));
     // Mixed imports: reject damaged/empty PDFs without disturbing earlier
@@ -371,7 +389,7 @@ async function run(browserType,name){
     assert.ok(await page.locator("#cropRect").isVisible());
     await page.locator("#applyEdit").click();await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===2&&!document.querySelector("#exportAll").disabled);
     await page.locator("#exportAll").click();await ready(1);const cropped=await loadOutput();assert.ok(Math.abs(cropped.getPage(0).getWidth()-(240-10*72/25.4))<.01);
-    await page.locator("#editKind").selectOption("resize");await page.locator("#resizePaper").selectOption("a5");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    await page.locator("#editKind").selectOption("resize");await selectStudioOption(page,"resizePaper","a5");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
     await page.locator("#editKind").selectOption("watermark");await page.locator("#watermarkText").fill("BORRADOR");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
     await page.locator("#numberPanel summary").click();await page.waitForFunction(()=>document.querySelector("#numberAudit").textContent.includes("Sin numeración detectable"),{},{timeout:60000});
     await page.locator("#offerNumbers").click();await page.locator("#footerFont").selectOption("pagella");await page.locator("#numberPreview").click();await page.waitForFunction(()=>document.querySelectorAll("#numberVisual canvas").length===1&&!document.querySelector("#numberPreview").disabled);
@@ -380,13 +398,13 @@ async function run(browserType,name){
     assert.match(finalText,/BORRADOR/);assert.match(finalText,/1\s*\|\s*2/);
     await page.locator("#numberPages").uncheck();await page.locator("#bookletPanel > summary").click();await page.locator("#printPreview").click();
     await page.waitForFunction(()=>document.querySelectorAll("#printVisual canvas").length===1&&!document.querySelector("#printView").disabled);
-    await page.locator("#printView").selectOption("read");await page.waitForFunction(()=>document.querySelector(".fold-spread")&&!document.querySelector("#printNext").disabled);
+    await selectStudioOption(page,"printView","read");await page.waitForFunction(()=>document.querySelector(".fold-spread")&&!document.querySelector("#printNext").disabled);
     await page.locator("#printNext").click();await page.waitForFunction(()=>document.querySelectorAll(".fold-spread canvas").length===2&&!document.querySelector("#printView").disabled);
     await page.locator("#printZoomIn").click();await page.waitForFunction(()=>document.querySelector("#printZoomReset").textContent==="125 %"&&!document.querySelector("#printView").disabled);
     await page.locator("#printExpand").click();assert.ok(await page.locator("#printPreviewPanel").evaluate(e=>e.classList.contains("expanded")));await page.keyboard.press("Escape");
-    await page.locator("#printView").selectOption("scheme");await page.waitForFunction(()=>document.querySelector(".print-scheme")&&!document.querySelector("#printView").disabled);
+    await selectStudioOption(page,"printView","scheme");await page.waitForFunction(()=>document.querySelector(".print-scheme")&&!document.querySelector("#printView").disabled);
     await page.locator(".printer-profiles summary").click();await page.locator("#profileName").fill("Aula");await page.locator("#profileSave").click();assert.equal(await page.locator("#printProfile").inputValue(),"Aula");
-    await page.locator("#paper").selectOption("a3");await page.locator("#profileApply").click();assert.equal(await page.locator("#paper").inputValue(),"a4");
+    await selectStudioOption(page,"paper","a3");await page.locator("#profileApply").click();assert.equal(await page.locator("#paper").inputValue(),"a4");assert.equal(await page.locator('[data-segments="paper"] button[data-value="a4"]').getAttribute("aria-checked"),"true");
     await page.locator("#printProof").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),2);
     await page.locator("#calibrate").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),4);
 
@@ -403,7 +421,7 @@ async function run(browserType,name){
       const png=await new Promise(r=>c.toBlob(r,"image/png"));return {jpg,png:Array.from(new Uint8Array(await png.arrayBuffer()))};
     });
     const jpgFile={name:"foto.jpg",mimeType:"image/jpeg",buffer:Buffer.from(images.jpg)},pngFile={name:"dibujo.png",mimeType:"image/png",buffer:Buffer.from(images.png)};
-    await page.locator("#imagePaper").selectOption("original");await page.locator("#imageDpi").selectOption("150");await page.locator("#files").setInputFiles([jpgFile,pngFile]);
+    await selectStudioOption(page,"imagePaper","original");await page.locator("#imageDpi").selectOption("150");await page.locator("#files").setInputFiles([jpgFile,pngFile]);
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".thumbnail[data-rendered=true]").length===2,{},{timeout:60000});
     assert.deepEqual(await labels(),["foto.jpg · p. 1","dibujo.png · p. 1"]);
     await page.locator("#exportAll").click();await ready(1);const imgPDF=await loadOutput();
@@ -549,7 +567,7 @@ async function run(browserType,name){
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===2);
     await page.locator("#exportAll").click();await ready(1);
     const baseline=await outputBytes();
-    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await page.locator("#ocrPsm").selectOption("6");
+    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await selectStudioOption(page,"ocrPsm","6");
     // Cancel once the local recognition engine starts loading, not just
     // before entering the operation. Then run the same scan successfully.
     const cancelled=await page.evaluate(()=>new Promise((resolve,reject)=>{
