@@ -1036,16 +1036,16 @@ function syncWorkspaceLayout(resetPanels=false){
   $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Se conservan las ediciones; las descargas cambian con la herramienta.";
 }
 let wordModule=null,wordOpening=0;
-async function openWord(){
+async function openWord(tool="word"){
   const token=++wordOpening;
   status("");$("home").hidden=true;$("workspace").hidden=true;$("wordWorkspace").hidden=false;$("homeButton").hidden=false;window.scrollTo(0,0);
   try{
-    if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord({activate:()=>{if(busy||model.pages.length||sources.size||model.past.length||model.future.length)throw Error("Cierra los documentos PDF antes de activar el motor Word.");if(!navigator.serviceWorker?.controller)throw Error("La PWA aún no está controlada por su service worker.");const url=new URL(location.href);url.searchParams.set("word","1");allowUnload=true;location.replace(url);}});}
-    else void wordModule.refreshWordRuntime();
+    if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord({activate:()=>{if(busy||model.pages.length||sources.size||model.past.length||model.future.length)throw Error("Cierra los documentos PDF antes de activar el motor Word.");if(!navigator.serviceWorker?.controller)throw Error("La PWA aún no está controlada por su service worker.");const url=new URL(location.href);url.searchParams.set("word","1");url.searchParams.set("wordtool",wordModule.getWordTool());allowUnload=true;location.replace(url);}});}
+    wordModule.setWordTool(tool);void wordModule.refreshWordRuntime();
   }catch(e){if(token===wordOpening)$("wordStatus").textContent="No se pudo abrir la herramienta: "+e.message;}
 }
 function openTool(tool){
-  if(tool==="word"){if(!busy)void openWord();return;}
+  if(["word","wordpdf","wordpage","wordtables","wordnumber"].includes(tool)){if(!busy)void openWord(tool);return;}
   if(busy||!Object.hasOwn(TOOLS,tool)||tool==="protect"&&!qpdfAvailable)return;
   clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);
   // Result links belong to the tool that generated them. In particular, never
@@ -1276,4 +1276,4 @@ initSegments();applyAppearance();refresh();
 void savedFont().then(value=>{if(value&&!localFont){const bytes=new Uint8Array(value.bytes),info=inspectFont(bytes,window.fontkit,true);localFont={bytes,name:info.name,saved:true};refreshNumber();annotationEditor?.refresh();}}).catch(()=>{});
 
 // One-time return to Word after explicitly activating cross-origin isolation.
-if(new URLSearchParams(location.search).get("word")==="1"){const url=new URL(location.href);url.searchParams.delete("word");history.replaceState(null,"",url);void openWord();}
+if(new URLSearchParams(location.search).get("word")==="1"){const url=new URL(location.href);const tool=url.searchParams.get("wordtool")||"word";url.searchParams.delete("word");url.searchParams.delete("wordtool");history.replaceState(null,"",url);void openWord(tool);}

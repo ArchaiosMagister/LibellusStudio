@@ -2,6 +2,7 @@
 import {unzipSync,zipSync} from "./vendor/fflate.mjs";
 import {inspectWord,prepareWord,actionFor,countWideTables,isA5Points,BOOKLET_OPTIONS,WORD_COMPARISONS,canCompareWord} from "./word-core.mjs";
 import {generate,geometry,makePlan} from "./pdf.mjs";
+import {sectionSummary,tableSummary,changePageSetup,changeTables,numberingAvailability,addPageNumbers} from "./word-tools.mjs";
 import {embeddingFlags} from "./fonts.mjs";
 import {hasWordRuntime,clientWordRuntime,isolatedWordRuntime,wordRuntimeStatus,cacheWordRuntime,importWordPackage,convertWordBytes,withWordWorker} from "./word-runtime.mjs";
 const $=id=>document.getElementById(id);
@@ -65,17 +66,92 @@ function applyRuntimeStatus(state){
 export async function refreshWordRuntime(){
   if(working)return;
   const serial=++runtimeCheckSerial;
-  runtimeReady=null;runtimeChecking=engineAvailable();update();
+  runtimeReady=null;runtimeChecking=conversionTool()&&engineAvailable();update();
   if(!runtimeChecking)return;
   const state=await wordRuntimeStatus();
   if(serial!==runtimeCheckSerial)return;
   applyRuntimeStatus(state);runtimeChecking=false;update();
 }
+const WORD_TOOLS=Object.freeze({word:"Word a folleto",wordpdf:"Word a PDF",wordpage:"Configurar p\u00e1gina",wordtables:"Ajustar tablas",wordnumber:"Numerar DOCX"});
+let activeWordTool="word",sectionData=[],tableData=[];
+const marginKeys=["top","bottom","left","right","header","footer","gutter"],marginId=k=>"wordMargin"+k[0].toUpperCase()+k.slice(1);
+const conversionTool=()=>activeWordTool==="word"||activeWordTool==="wordpdf";
+export const getWordTool=()=>activeWordTool;
+export function setWordTool(tool){
+  if(working)return;activeWordTool=Object.hasOwn(WORD_TOOLS,tool)?tool:"word";
+  $("wordWorkspace").dataset.wordTool=activeWordTool;$("wordTitle").textContent=WORD_TOOLS[activeWordTool];clearResults();status("");update();
+}
+const choice=name=>document.querySelector('[data-word-choice="'+name+'"] button[aria-pressed="true"]')?.dataset.value;
+function setChoice(name,value){for(const b of document.querySelectorAll('[data-word-choice="'+name+'"] button'))b.setAttribute("aria-pressed",String(b.dataset.value===value));}
+const displayMM=n=>n===null||!Number.isFinite(n)?"":String(Math.round(n*25.4/1440*10)/10);
+function replaceChoices(id,items,label){const e=$(id);e.replaceChildren(new Option("Todas","all"),...items.map((item,i)=>new Option(label(item,i),String(i+1))));}
+function resetNativeTools(){
+  sectionData=info?sectionSummary(info):[];tableData=info?tableSummary(info):[];
+  replaceChoices("wordSectionScope",sectionData,(s,i)=>"Secci\u00f3n "+(i+1)+" \u00b7 "+(labels[s.kind]||s.kind));
+  replaceChoices("wordTableScope",tableData,(t,i)=>"Tabla "+(i+1)+" \u00b7 "+t.rows+" filas"+(t.caption?" \u00b7 "+t.caption.slice(0,40):""));
+  setChoice("format","keep");setChoice("orientation","keep");setChoice("align","center");
+  for(const k of marginKeys)$(marginId(k)).value="";
+  $("wordFitTable").checked=true;$("wordNoSplit").checked=$("wordRepeatHeader").checked=$("wordSkipFirst").checked=false;
+  $("wordNumberFont").value="Palatino Linotype";$("wordNumberSize").value="9";$("wordNumberOffset").value="12.5";$("wordNumberStart").value="1";
+}
+function renderWordStructure(){
+  const root=$("wordStructure");root.replaceChildren();if(!info||conversionTool())return;
+  const row=(heading,detail)=>{const div=document.createElement("div"),strong=document.createElement("strong"),span=document.createElement("span");div.className="word-structure-row";strong.textContent=heading;span.textContent=detail;div.append(strong,span);root.appendChild(div);};
+  if(activeWordTool==="wordtables"){
+    const scope=$("wordTableScope").value,list=scope==="all"?tableData:tableData.filter(t=>String(t.index)===scope);
+    if(!list.length)row("Sin tablas","");else for(const t of list.slice(0,50))row("Tabla "+t.index,t.rows+" filas \u00b7 "+t.columns+" columnas"+(t.caption?" \u00b7 "+t.caption:""));
+    if(list.length>50)row("+ "+(list.length-50)+" tablas", "");return;
+  }
+  const scope=activeWordTool==="wordpage"?$("wordSectionScope").value:"all",list=scope==="all"?sectionData:sectionData.filter(s=>String(s.index)===scope);
+  for(const s of list.slice(0,50))row("Secci\u00f3n "+s.index,(labels[s.kind]||s.kind)+(s.width&&s.height?" \u00b7 "+displayMM(s.width)+" \u00d7 "+displayMM(s.height)+" mm":"")+" \u00b7 Margen inferior: "+(displayMM(s.margins.bottom)||"impl\u00edcito")+(s.margins.bottom===null?"":" mm"));
+  if(list.length>50)row("+ "+(list.length-50)+" secciones", "");
+  if(activeWordTool==="wordpage")for(const k of marginKeys){const values=new Set(list.map(s=>s.margins[k]));$(marginId(k)).placeholder=values.size===1?displayMM([...values][0])||"Impl\u00edcito":"Variable";}
+}
+function updateNativeTools(){
+  const native=!conversionTool(),booklet=activeWordTool==="word",page=activeWordTool==="wordpage",table=activeWordTool==="wordtables",number=activeWordTool==="wordnumber";
+  $("wordOutputTitle").textContent=native?"Documento y resultado":"Resultado";
+  $("wordClear").hidden=!info;$("wordClear").disabled=working;
+  $("wordBookletOptions").hidden=!booklet;$("wordDecision").hidden=!booklet;$("wordBookletManual").hidden=!booklet;$("wordBookletOutputHint").hidden=!booklet;
+  $("wordManual").hidden=native;$("wordFontPanel").hidden=page||number;$("wordEngineInfo").hidden=native;$("wordBetaLink").hidden=native||hasWordRuntime();$("wordActivate").hidden=native||!hasWordRuntime()||engineAvailable();
+  for(const [id,shown] of [["wordPageTools",page],["wordTableTools",table],["wordNumberTools",number]]){
+    const panel=$(id);panel.hidden=!shown||!info;for(const e of panel.querySelectorAll("input,select,button"))e.disabled=working||!info;
+  }
+  const block=number&&info?numberingAvailability(info,$("wordSkipFirst").checked):"";$("wordNumberBlock").hidden=!block;$("wordNumberBlock").textContent=block;
+  $("wordEditRun").hidden=!native||!info;$("wordEditRun").disabled=working||!info||(table&&(!tableData.length||![$("wordFitTable"),$("wordNoSplit"),$("wordRepeatHeader")].some(e=>e.checked)))||!!block;
+  $("wordConvert").hidden=native||!hasWordRuntime();$("wordCompare").hidden=!booklet||!hasWordRuntime();$("wordCompareHint").hidden=!booklet||$("wordCompareHint").hidden;
+  if(activeWordTool==="wordpdf"){
+    $("wordConvert").disabled=!info||working||!engineAvailable()||runtimeChecking||!!info?.unsafe.length;
+    $("wordConvert").textContent=runtimeChecking?"Comprobando motor\u2026":runtimeReady===false?"Instalar motor y convertir":"Convertir a PDF";
+    $("wordBetaLink").querySelector("a").href="./word-beta/?word=1&wordtool=wordpdf";$("wordBetaLink").querySelector("strong").textContent="Abrir conversi\u00f3n directa de DOCX a PDF";
+  }else{$("wordBetaLink").querySelector("a").href="./word-beta/?word=1";$("wordBetaLink").querySelector("strong").textContent="Abrir conversi\u00f3n directa de DOCX a folleto";}
+  if(native)$("wordFile").disabled=working;
+  renderWordStructure();
+}
+function nativeOptions(){
+  if(activeWordTool==="wordpage")return {scope:$("wordSectionScope").value,format:choice("format"),orientation:choice("orientation"),margins:Object.fromEntries(marginKeys.map(k=>[k,$(marginId(k)).value]))};
+  if(activeWordTool==="wordtables")return {scope:$("wordTableScope").value,fit:$("wordFitTable").checked,noSplit:$("wordNoSplit").checked,repeat:$("wordRepeatHeader").checked};
+  return {font:$("wordNumberFont").value,size:$("wordNumberSize").value,offset:$("wordNumberOffset").value,start:$("wordNumberStart").value,align:choice("align"),skipFirst:$("wordSkipFirst").checked};
+}
+async function saveNative(token){
+  const options=nativeOptions(),tool=activeWordTool,snapshot=info;
+  const panel=$(tool==="wordpage"?"wordPageTools":tool==="wordtables"?"wordTableTools":"wordNumberTools");
+  for(const e of panel.querySelectorAll('input[type="number"]'))if(e.value!==""&&!e.validity.valid)throw Error("Revisa los valores num\u00e9ricos.");
+  const result=tool==="wordpage"?changePageSetup(snapshot,options,zipSync):tool==="wordtables"?changeTables(snapshot,options,zipSync,options.fit?await tableMeasure():undefined):addPageNumbers(snapshot,options,zipSync);assertCurrent(token);
+  if(result.changed)link(result.bytes,base+(tool==="wordpage"?"_maquetado":tool==="wordtables"?"_tablas":"_numerado")+".docx",mime);
+  $("wordAudit").textContent=result.warnings.join("\n");status(result.changed?result.changed+(tool==="wordtables"?" tabla(s) ajustada(s).":" secci\u00f3n(es) modificada(s)."):"No se han aplicado cambios.");
+}
+async function originalPDF(token,signal){
+  await ensureWordEngine(token,signal);const bytes=await convertPrepared({bytes:info.bytes},token,signal);assertCurrent(token);
+  if(bytes.length>100*1024*1024)throw Error("El PDF supera 100 MiB.");
+  const doc=await window.PDFLib.PDFDocument.load(bytes);if(!doc.getPageCount()||doc.getPageCount()>300)throw Error("El PDF debe contener de 1 a 300 p\u00e1ginas.");
+  const warnings=await readingWarnings({reading:bytes,doc},"keep","keep",token);assertCurrent(token);
+  const url=link(bytes,base+".pdf","application/pdf");$("wordPreviewLink").href=url;$("wordPreviewLink").hidden=false;$("wordAudit").textContent=warnings.join(" ");status(doc.getPageCount()+" p\u00e1ginas \u00b7 PDF en formato original.");
+}
 function update(){
   $("wordWorkspace").dataset.hasDocument=String(!!info);
   $("wordFileLabel").textContent=info?($("wordFile").files[0]?.name||base+".docx"):"Seleccionar DOCX";
-  const mode=$("wordMode").value,wide=info?countWideTables(info,$("wordMargins").value):0,action=info?actionFor(info.kind,mode,wide):"choose",valid=!!info&&action!=="choose"&&!working;
-  $("wordFile").disabled=working||(clientWordRuntime()&&!engineAvailable()&&!$("wordManual").open);$("wordMode").disabled=!info||working;$("wordMargins").disabled=!info||working||action!=="adapt";$("wordMarginsRow").hidden=action!=="adapt";
+  const mode=$("wordMode").value,wide=info&&activeWordTool==="word"?countWideTables(info,$("wordMargins").value):0,action=info&&activeWordTool==="word"?actionFor(info.kind,mode,wide):"choose",valid=!!info&&action!=="choose"&&!working;
+  $("wordFile").disabled=working||(conversionTool()&&clientWordRuntime()&&!engineAvailable()&&!$("wordManual").open);$("wordMode").disabled=!info||working;$("wordMargins").disabled=!info||working||action!=="adapt";$("wordMarginsRow").hidden=action!=="adapt";
   $("wordPrepare").disabled=!valid;$("wordPDF").disabled=!valid;$("wordConvert").disabled=!valid||!engineAvailable()||runtimeChecking||!!info?.unsafe?.length;
   $("wordConvert").hidden=!hasWordRuntime();
   $("wordCompare").hidden=!hasWordRuntime();
@@ -98,7 +174,7 @@ function update(){
   $("wordEngineInfo").textContent=engineAvailable()?(runtimeChecking?"Comprobando motor Word…":runtimeReady===true?"Motor Word instalado.":runtimeReady===null?"No se ha podido comprobar el motor local. Se volverá a comprobar antes de convertir.":clientWordRuntime()?"Primera conversión: descarga grande del motor original. Después, sin conexión. No se envían documentos ni fuentes.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"La conversión automática no está disponible en esta compilación. Actualiza Libellus Studio o usa el modo manual.";
   if(info?.unsafe?.length)$("wordEngineInfo").textContent+=" Conversión local bloqueada por "+info.unsafe.join(", ")+". Usa una copia sin vínculos externos u objetos incrustados.";
   $("wordDecision").textContent=!info?"":action==="adapt"?(wide?wide+" tabla(s) anchas: se intentará ajustar las columnas sin reducir el tamaño de letra. Pueden partirse palabras o tablas; revisa el resultado.":"Adaptación a A5 sin reducir la letra. Revisa la paginación.") :action==="keep"?"Se conserva el DOCX A5 original, sin modificarlo. La fuente del conversor puede cambiar la paginación.":action==="scale"?"Reducción proporcional del PDF a A5; DOCX intacto.":wide?wide+" tabla(s) pueden desbordar el A5. Elige reducción proporcional para conservar la composición o adaptación para reajustar columnas.":"Elige una adaptación o reducción explícita.";
-  document.dispatchEvent(new Event("studio:options-changed"));
+  updateNativeTools();document.dispatchEvent(new Event("studio:options-changed"));
 }
 async function prepared(mode=$("wordMode").value,margins=$("wordMargins").value){
   if(!info)throw Error("Selecciona un DOCX.");
@@ -320,9 +396,14 @@ async function run(fn,keepResults=false){
   try{await fn(token,task.signal);}catch(e){if(token===epoch)status("No se pudo completar: "+e.message);}
   finally{if(token===epoch){task=null;working=false;update();}}
 }
-export function closeWord(){++runtimeCheckSerial;runtimeChecking=false;runtimeReady=null;++epoch;task?.abort();task=null;working=false;info=null;base="";fonts=[];$("wordFonts").value="";$("wordPackage").value="";clearResults();$("wordFile").value="";$("wordPDF").value="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordDetected").textContent="";status("");update();}
+export function closeWord(){++runtimeCheckSerial;runtimeChecking=false;runtimeReady=null;++epoch;task?.abort();task=null;working=false;info=null;base="";fonts=[];$("wordFonts").value="";$("wordPackage").value="";clearResults();$("wordFile").value="";$("wordPDF").value="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordDetected").textContent="";resetNativeTools();status("");update();}
 export function initWord(opts={}){
   activate=opts.activate;
+  $("wordClear").onclick=()=>{if(!working)closeWord();};
+  $("wordEditRun").onclick=()=>void run(saveNative);
+  const changeNative=()=>{clearResults();status("");update();};
+  for(const b of document.querySelectorAll("[data-word-choice] button"))b.onclick=()=>{setChoice(b.parentElement.dataset.wordChoice,b.dataset.value);changeNative();};
+  for(const id of ["wordPageTools","wordTableTools","wordNumberTools"])for(const e of $(id).querySelectorAll("input,select"))e.addEventListener("change",()=>{if(e.id==="wordSectionScope")for(const k of marginKeys)$(marginId(k)).value="";changeNative();});
   $("wordManual").open=!hasWordRuntime();
   $("wordManual").ontoggle=()=>update();
   $("wordActivate").onclick=()=>{try{activate?.();}catch(e){status(e.message);}};
@@ -341,11 +422,11 @@ export function initWord(opts={}){
   $("wordFonts").onchange=e=>{const files=Array.from(e.target.files);void run(async token=>{try{const next=await loadFonts(files);assertCurrent(token);fonts=next;status("");}catch(e){if(token===epoch){fonts=[];$("wordFonts").value="";}throw e;}});};
   $("wordReview").onclick=()=>{if(!pendingReview||working)return;const {doc,plan}=pendingReview;pendingReview=null;void run(token=>impose(doc,plan,token),true);};
   $("wordFile").onchange=async e=>{
-    const file=e.target.files[0];if(!file)return;++epoch;working=false;info=null;clearResults();$("wordDetected").textContent="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordPDF").value="";
+    const file=e.target.files[0];if(!file)return;++epoch;working=false;info=null;resetNativeTools();clearResults();$("wordDetected").textContent="";$("wordMode").value="auto";$("wordMargins").value="adapt";$("wordPDF").value="";
     base=(file.name.replace(/\.docx$/i,"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_").slice(0,100)||"Libellus");
     await run(async token=>{if(file.size>40*1024*1024)throw Error("El DOCX supera 40 MiB.");
       const next=inspectWord(new Uint8Array(await file.arrayBuffer()),unzipSync);
-      if(token!==epoch)return;info=next;
+      if(token!==epoch)return;info=next;resetNativeTools();
       const kinds=[...new Set(next.sections.map(s=>labels[s.kind]))];
       $("wordDetected").textContent="Detectado: "+labels[next.kind]+" · "+next.sections.length+" sección(es)"+(next.kind==="mixed"?" ("+kinds.join(", ")+")":"")+".";
       status("");
@@ -359,6 +440,7 @@ export function initWord(opts={}){
   $("wordConvert").onclick=()=>void run(async(token,signal)=>{
     if(!engineAvailable())throw Error("El motor local no está disponible.");
     if(info.unsafe.length)throw Error("El documento incluye vínculos u objetos no admitidos.");
+    if(activeWordTool==="wordpdf"){await originalPDF(token,signal);return;}
     // Prepare before downloading, so ambiguous/oversized tables are
     // resolved without starting a large installation unnecessarily.
     const p=await prepared();assertCurrent(token);

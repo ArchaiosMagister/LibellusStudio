@@ -153,6 +153,69 @@ async function run(browserType,name){
     assert.equal(await page.locator("#wordResults a").count(),0);
     await selectStudioOption(page,"wordMode","scale");assert.ok(await page.locator("#wordPrepare").isEnabled());
     await page.locator("#homeButton").click();
+
+    // Native Word operations, tested independently of the external conversion package.
+    const extraSection='<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1701" w:right="1417" w:top="1417" w:bottom="1417" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:pPr></w:p>';
+    const nativeInput=wordFixture(8391,11906,extraSection+table),originalParts=unzipSync(nativeInput),decoder=new TextDecoder(),originalXML=decoder.decode(originalParts["word/document.xml"]);
+    const openNative=async(tool,buffer=nativeInput)=>{
+      await page.locator('[data-tool="'+tool+'"]').click();
+      await page.waitForFunction(t=>document.querySelector("#wordWorkspace").dataset.wordTool===t&&!!document.querySelector("#wordFile").onchange,tool);
+      await page.locator("#wordFile").setInputFiles(wordFile(buffer));
+      await page.waitForFunction(()=>document.querySelector("#wordWorkspace").dataset.hasDocument==="true"&&!document.querySelector("#wordFile").disabled);
+      assert.ok(await page.locator("#wordBookletOptions").isHidden());
+      assert.ok(await page.locator("#wordConvert").isHidden());
+    };
+    const nativeChoice=async(name,value)=>{
+      const b=page.locator('[data-word-choice="'+name+'"] [data-value="'+value+'"]');await b.click();assert.equal(await b.getAttribute("aria-pressed"),"true");
+    };
+    const saveNative=async()=>{
+      await page.locator("#wordEditRun").click();
+      await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[download]").length===1&&!document.querySelector("#wordEditRun").disabled||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"));
+      assert.equal(await page.locator("#wordResults a").count(),1,await page.locator("#wordStatus").textContent());
+      const [d]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
+      const parts=unzipSync(new Uint8Array(await readFile(await d.path()))),out=decoder.decode(parts["word/document.xml"]);
+      for(const tag of ["t","rPr"]){const re=new RegExp("<w:"+tag+"(?:\\s[^>]*)?>[\\s\\S]*?<\\/w:"+tag+">","g");assert.deepEqual(out.match(re),originalXML.match(re),tag+" must be preserved");}
+      assert.deepEqual(parts["word/styles.xml"],originalParts["word/styles.xml"]);
+      return {parts,out};
+    };
+    const nativeViewport=page.viewportSize();
+    const checkNativeLayout=async()=>{
+      for(const width of [320,360,390,600,820,1024,1440]){
+        await page.setViewportSize({width,height:900});
+        for(let theme=0;theme<2;theme++){
+          const bad=await page.evaluate(()=>{
+            const root=document.querySelector("#wordWorkspace"),b=root.getBoundingClientRect(),bad=[];
+            for(const e of root.querySelectorAll("button,input,select,.word-rule,.word-switch,.word-structure-row,.word-native-tools,.word-inspector,.word-output")){
+              if(!e.getClientRects().length||e.hidden||!e.offsetWidth||!e.offsetHeight)continue;
+              const r=e.getBoundingClientRect();if(r.left<b.left-3||r.right>b.right+3||(!["INPUT","SELECT"].includes(e.tagName)&&e.scrollWidth>e.clientWidth+4))bad.push(e.id||e.textContent.slice(0,50));
+            }
+            if(document.documentElement.scrollWidth>innerWidth+2)bad.push("document overflow");return bad;
+          });assert.deepEqual(bad,[],name+" native layout "+width);
+          await page.locator("#theme").click();
+        }
+      }
+      await page.setViewportSize(nativeViewport);
+    };
+    await openNative("wordpage");
+    await page.locator("#wordSectionScope").selectOption("2");await nativeChoice("format","a4");await nativeChoice("orientation","landscape");
+    await page.locator("#wordMarginLeft").fill("20");await page.locator("#wordPageTools details summary").click();await page.locator("#wordMarginFooter").fill("12.5");
+    const pageCopy=await saveNative();assert.match(pageCopy.out,/w:w="11906" w:h="16838"/);assert.match(pageCopy.out,/w:w="16838" w:h="11906" w:orient="landscape"/);assert.match(pageCopy.out,/w:left="1134"/);
+    await checkNativeLayout();await page.locator("#homeButton").click();
+    await openNative("wordtables");await page.locator("#wordNoSplit").check();await page.locator("#wordRepeatHeader").check();
+    const tablesCopy=await saveNative();assert.match(tablesCopy.out,/w:cantSplit/);assert.match(tablesCopy.out,/w:tblHeader/);assert.doesNotMatch(tablesCopy.out,/w:w="8500"/);
+    await checkNativeLayout();await page.locator("#homeButton").click();
+    await openNative("wordnumber");await page.locator("#wordSkipFirst").check();
+    const numberCopy=await saveNative();assert.equal((numberCopy.out.match(/<w:footerReference /g)||[]).length,6);
+    assert.equal((numberCopy.out.match(/<w:titlePg /g)||[]).length,1);assert.equal((numberCopy.out.match(/w:start="/g)||[]).length,1);
+    const footerParts=Object.keys(numberCopy.parts).filter(k=>/^word\/footer\d+\.xml$/.test(k));assert.equal(footerParts.length,2);
+    assert.equal(footerParts.filter(k=>decoder.decode(numberCopy.parts[k]).includes('w:instr=" PAGE "')).length,1);
+    assert.ok(numberCopy.parts["word/_rels/document.xml.rels"]);await checkNativeLayout();
+    // Import the numbered copy: an existing footer must never be overwritten.
+    await page.locator("#wordFile").setInputFiles(wordFile(Buffer.from(zipSync(numberCopy.parts))));
+    await page.waitForFunction(()=>document.querySelector("#wordNumberBlock").textContent.includes("ya tiene pies"));
+    assert.ok(await page.locator("#wordEditRun").isDisabled());
+    await page.locator("#wordClear").click();assert.ok(await page.locator("#wordNumberTools").isHidden());
+    await page.locator("#homeButton").click();
     }
 
     const openFocused=async tool=>{
