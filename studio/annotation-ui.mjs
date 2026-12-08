@@ -37,12 +37,13 @@ export function createAnnotationEditor(api){
     $("annotationUndo").disabled=busy||!api.model().past.length;$("annotationRedo").disabled=busy||!api.model().future.length;
     $("annotationZoomOut").disabled=busy||!shown||zoom<=1;$("annotationZoomIn").disabled=busy||!shown||zoom>=3;$("annotationZoomReset").disabled=busy||!shown;$("annotationExpand").disabled=busy||!shown;
     $("annotationOptions").hidden=kind==="pan";
+    $("annotationOptionHeading").textContent=names[kind];
     $("markTextFields").hidden=kind!=="text";$("markImageFields").hidden=kind!=="image";$("markColorRow").hidden=kind==="image";$("markStrokeRow").hidden=!lines.has(kind)&&kind!=="rect"&&kind!=="ellipse";$("markFillRow").hidden=kind!=="rect"&&kind!=="ellipse";
     $("markFontHint").hidden=$("markFont").value!=="palatino"||api.hasLocalFont();
     for(const b of panel.querySelectorAll("[data-mark]"))b.setAttribute("aria-pressed",String(b.dataset.mark===kind));
     overlay.classList.toggle("drawing",kind!=="pan"&&!busy&&!!shown);
     overlay.style.pointerEvents=kind==="pan"||busy||!shown?"none":"auto";
-    $("annotationHint").textContent=!p?"Añade documentos para editar sus páginas.":!shown?"Abre la página "+(index+1)+" para editarla.":kind==="pan"?"Desplaza la página o elige una herramienta.":kind==="ink"?"Dibuja con el dedo, lápiz o ratón.":lines.has(kind)?"Arrastra desde el inicio hasta el final del trazo.":"Arrastra para delimitar el área de "+names[kind].toLowerCase()+".";
+    $("annotationHint").textContent=!p?"Añade documentos para editar sus páginas.":!shown?"Abre la página "+(index+1)+".":kind==="pan"?"Desplazar · elige una herramienta.":kind==="ink"?"Trazo · dibuja en la página.":lines.has(kind)?names[kind]+" · arrastra para dibujar.":names[kind]+" · delimita el área.";
     const marks=(p?.ops||[]).map((op,i)=>({op,i})).filter(x=>x.op.type==="annotation");
     $("annotationListSummary").textContent="Anotaciones de esta página ("+marks.length+")";
     const root=$("annotationList");root.replaceChildren();

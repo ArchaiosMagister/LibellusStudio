@@ -47,3 +47,11 @@ Pendiente: distribución documento-ajustes por herramienta y anchura, simplifica
 - Word identifica el archivo cargado y esconde los controles de adaptación hasta que exista un documento. La recuperación manual y las fuentes siguen accesibles.
 - Avisos en flujo normal, sin superposición: confirmaciones no esenciales desaparecen a los 5 s; errores/advertencias se mantienen hasta cerrar o reemplazar. La disponibilidad de actualización sigue indicada por el botón Recargar.
 - Pruebas de navegador adaptadas a los nuevos controles, comprobación del estado de selección y de los avisos; sintaxis JS y máquina de estados de avisos verificadas de forma aislada. No se ha ejecutado aún la suite real.
+
+
+## Cuarta intervención: táctil y accesibilidad
+- Botones de navegación por página y grupo compactos, con nombre accesible y área mínima de 44 px. Los diez instrumentos de anotación mantienen icono y etiqueta; cinco columnas en móvil, encabezado contextual de la herramienta activa. Interruptores nativos identificados como tales; selección de páginas e idiomas sigue siendo checkbox.
+- No se reescriben estados ARIA/disabled si no cambian. Confirmaciones no esenciales no se retiran mientras hay un puntero activo dentro del espacio PDF.
+- Ocultar el pie de exportación vacío de herramientas directas antes de cargar un documento, sin retirar compatibilidad cuando se carga.
+- Añadida matriz de pruebas con un PDF real: 390, 600, 1024 px en OLED y 390 px en claro, para las 20 rutas PDF disponibles (excluye protección si el motor no está disponible). Comprobar área táctil, desbordamiento, estado y foco de radios, conservación del documento y paneles ajenos. Los recorridos de generación existentes no se sustituyen.
+- Sintaxis de módulos y contrato de controles verificados estáticamente. La comprobación de navegadores se realiza en PR independiente, sin publicar.

@@ -173,9 +173,10 @@ function syncSegments(){
     for(const button of buttons){
       const option=Array.from(select.options).find(o=>o.value===button.dataset.value);
       const selected=select.value===button.dataset.value;
-      button.disabled=select.disabled||!option||option.disabled;
-      button.setAttribute("aria-checked",String(selected));
-      button.tabIndex=selected&&!button.disabled?0:-1;
+      const disabled=select.disabled||!option||option.disabled;
+      if(button.disabled!==disabled)button.disabled=disabled;
+      const checked=String(selected);if(button.getAttribute("aria-checked")!==checked)button.setAttribute("aria-checked",checked);
+      const tabIndex=selected&&!disabled?0:-1;if(button.tabIndex!==tabIndex)button.tabIndex=tabIndex;
     }
     if(!buttons.some(b=>b.tabIndex===0)){
       const first=buttons.find(b=>!b.disabled);
@@ -220,7 +221,7 @@ function initSegments(){
         (Math.max(0,index)+(event.key==="ArrowLeft"||event.key==="ArrowUp"?-1:1)+available.length)%available.length;
       event.preventDefault();available[next].focus();choose(available[next]);
     });
-    label.replaceWith(field);select.hidden=true;select.tabIndex=-1;select.setAttribute("aria-hidden","true");
+    label.replaceWith(field);select.hidden=true;select.tabIndex=-1;select.setAttribute("aria-hidden","true");select.setAttribute("aria-labelledby",caption.id);
     field.append(caption,select,group);
     segmentGroups.push({select,buttons});
     select.addEventListener("change",syncSegments);
@@ -255,6 +256,10 @@ function applyAppearance(){
 }
 const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 let statusTimer=null;
+const workspacePointers=new Set();
+document.addEventListener("pointerdown",e=>{if(e.target instanceof Element&&e.target.closest("#workspace"))workspacePointers.add(e.pointerId);},true);
+for(const type of ["pointerup","pointercancel"])document.addEventListener(type,e=>workspacePointers.delete(e.pointerId),true);
+window.addEventListener("blur",()=>workspacePointers.clear());
 // Only explicitly classified, nonessential confirmations expire. Errors and
 // warnings remain until dismissed or replaced; a stale timer cannot clear them.
 function status(message,kind="notice"){
@@ -263,7 +268,10 @@ function status(message,kind="notice"){
   bar.hidden=!message;bar.dataset.kind=kind;
   $("dismissStatus").hidden=kind==="progress"||!message;
   text.textContent=message;
-  if(message&&kind==="success")statusTimer=setTimeout(()=>status(""),5000);
+  if(message&&kind==="success"){
+    const expire=()=>{if(workspacePointers.size)statusTimer=setTimeout(expire,1200);else status("");};
+    statusTimer=setTimeout(expire,5000);
+  }
 }
 $("dismissStatus").onclick=()=>status("");
 const renderer=()=>rendererPromise||(rendererPromise=import("./renderer.mjs").catch(e=>{rendererPromise=null;throw e;}));

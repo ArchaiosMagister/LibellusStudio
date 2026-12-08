@@ -497,3 +497,47 @@ main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand 
   #workspace #outputArea #exportHelp>summary{min-height:44px}
   #wordWorkspace input:not([type=file]),#wordWorkspace select{font-size:16px}
 }
+
+
+/* Touch and accessibility pass. Each action remains a real, named control. */
+#workspace .page-nav-arrow{min-width:44px;min-height:44px;flex:0 0 44px;font-size:1.55rem;line-height:1;padding:3px}
+#workspace :is(.print-nav,.annotation-nav,.navigation) label{min-width:0;max-width:100%;flex-wrap:wrap}
+#workspace #annotationPage,#workspace #printJump,#workspace #window{width:62px;max-width:100%;min-height:44px}
+#workspace .page-top>label{min-height:44px;cursor:pointer}
+#workspace .handle{min-width:44px;min-height:44px;padding:4px}
+#workspace .page-card{min-width:0}
+#workspace .pages[data-size=compact] .page-top{flex-wrap:wrap;gap:0}
+#workspace .annotation-tools button{min-width:0;min-height:44px}
+#workspace .annotation-tools .mark-label{overflow-wrap:anywhere;min-width:0}
+#workspace .annotation-tools svg{flex-shrink:0}
+#workspace .segmented-field>.segments>button{min-height:44px;white-space:normal}
+#workspace details:not(.tool-panel)>summary,#workspace .tool-panel:not([open])>summary,#wordWorkspace details>summary{min-height:44px}
+#workspace[data-layout=focused][data-has-documents=false] #outputArea:has(#normalExport[hidden]){display:none}
+#workspace[data-layout=focused] .workspace-inspector #annotationOptions{margin-top:5px}
+#workspace .page-grid-stage .navigation{justify-content:center;gap:6px}
+#workspace .export-settings{min-width:0}
+#workspace .export-settings>span{min-width:0;overflow-wrap:anywhere}
+#workspace .download>div,#wordWorkspace .word-output .download>div{min-width:0}
+#wordWorkspace .word-output a,#wordWorkspace .word-actions a{overflow-wrap:anywhere}
+#wordWorkspace .word-output :is(.download,.word-comparison,.comparison-card){min-width:0;max-width:100%}
+@media(max-width:600px){
+  #workspace .annotation-tools{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  #workspace .annotation-tools button{justify-content:center;min-height:44px;flex-direction:column;gap:2px;padding:5px 2px;font-size:.68rem}
+  #workspace .annotation-tools button svg{width:19px;height:19px;flex-basis:19px}
+  #workspace .annotation-tools .mark-label{line-height:1.1;text-align:center;max-width:100%}
+  #workspace .annotation-tools button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--accent)}
+  #workspace .document-stage .annotation-history{gap:4px}
+  #workspace .document-stage .annotation-history button{min-height:44px}
+  #workspace .annotation-nav #annotationOpen,#workspace .annotation-nav #annotationSelected{flex:1 1 108px}
+  #workspace .source-select>label{display:flex;flex-direction:column;align-items:stretch;width:100%;gap:4px}
+  #workspace .source-select select{width:100%}
+  #workspace .selection-main .range input{font-size:16px}
+  #workspace .segmented-field .segments>button,#wordWorkspace .segmented-field .segments>button{font-size:.84rem}
+}
+@media(max-width:360px){
+  #workspace .annotation-tools button{min-height:48px}
+  #workspace .annotation-tools .mark-label{font-size:.64rem;letter-spacing:-.02em}
+}
+@media(prefers-reduced-motion:reduce){
+  #workspace *,#wordWorkspace *{scroll-behavior:auto}
+}

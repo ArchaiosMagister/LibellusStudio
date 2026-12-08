@@ -172,8 +172,17 @@ async function run(browserType,name){
           const r=e.getBoundingClientRect();
           if(r.left<boundary.left-2||r.right>boundary.right+2||e.scrollWidth>e.clientWidth+3)problems.push((e.id||e.textContent.trim().slice(0,44))+" overflow");
         }
-        for(const e of workspace.querySelectorAll(".fields select,.fields input:not([type=checkbox]),.segments>button,.action-row>button,.checks>label.check")){
+        for(const e of workspace.querySelectorAll(".fields select,.fields input:not([type=checkbox]),.segments>button,.action-row>button,.checks>label.check,.annotation-tools button,.page-nav-arrow")){
           if(visible(e)&&e.getBoundingClientRect().height<40)problems.push((e.id||e.textContent.trim().slice(0,44))+" too small");
+        }
+        for(const group of workspace.querySelectorAll("[data-segments]")){
+          if(!visible(group))continue;
+          const select=document.getElementById(group.dataset.segments),buttons=Array.from(group.querySelectorAll("button"));
+          const active=buttons.filter(b=>b.getAttribute("aria-checked")==="true"),enabled=buttons.filter(b=>!b.disabled);
+          if(!select||!select.hidden||group.getAttribute("role")!=="radiogroup"||!document.getElementById(group.getAttribute("aria-labelledby")))problems.push(group.dataset.segments+" missing accessible group");
+          if(active.length!==1||active[0]?.dataset.value!==select?.value)problems.push(group.dataset.segments+" state mismatch");
+          if(buttons.filter(b=>b.tabIndex===0).length!==(enabled.length?1:0))problems.push(group.dataset.segments+" keyboard tab stop mismatch");
+          if(buttons.some(b=>!b.getAttribute("aria-label")||b.disabled!==(select.disabled||Array.from(select.options).find(o=>o.value===b.dataset.value).disabled)))problems.push(group.dataset.segments+" disabled/name mismatch");
         }
         return {problems,width:document.documentElement.scrollWidth,inner:innerWidth};
       });
@@ -214,6 +223,25 @@ async function run(browserType,name){
     await openFocused("compress");
     await page.locator("#files").setInputFiles(file);
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===3);
+    // Real loaded document, including conditional and narrow-inspector layouts.
+    // The full engine/output assertions below remain unchanged.
+    for(const [tool,panel] of Object.entries(focusedTools)){
+      if(tool==="protect"&&!protectionEnabled)continue;
+      await openFocused(tool);
+      if(tool==="annotate")await page.waitForFunction(()=>!document.querySelector("#annotationViewport").hidden&&!document.querySelector("#layoutToggle").disabled,{},{timeout:60000});
+      assert.equal(await page.locator(".page-card").count(),3,tool+" retained document");
+      assert.deepEqual(await visiblePanels(),panel?[panel]:[],tool+" loaded unrelated options");
+      for(const size of [{width:390,height:844},{width:600,height:900},{width:1024,height:768}]){
+        await page.setViewportSize(size);
+        await checkOptions(tool+" loaded "+size.width+" dark");
+      }
+      await page.setViewportSize({width:390,height:844});
+      await page.locator("#theme").click();
+      await checkOptions(tool+" loaded phone light");
+      await page.locator("#theme").click();
+    }
+    await page.setViewportSize({width:820,height:1180});
+    await openFocused("compress");
     assert.ok(!(await page.locator("#pageSelectionPanel").evaluate(e=>e.open)));
     assert.ok(await page.locator("#pages").isHidden());assert.ok(await page.locator("#convertRun").isVisible());
     assert.equal(await page.locator("#compressionFields").evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(0, 0, 0)");
@@ -284,7 +312,7 @@ async function run(browserType,name){
     assert.equal((await readFocused()).getPageCount(),4);await page.locator("#margin").fill("0");
     await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
     const checkStyle=await page.locator("#printManualRow").evaluate(e=>{const input=e.querySelector("input"),style=getComputedStyle(input);return {checked:input.checked,appearance:style.appearance,track:style.backgroundColor,accent:style.accentColor,background:getComputedStyle(e).backgroundColor};});
-    assert.equal(checkStyle.checked,true);assert.equal(checkStyle.appearance,"none");assert.equal(checkStyle.track,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
+    assert.equal(checkStyle.checked,true);assert.equal(checkStyle.appearance,"none");assert.equal(checkStyle.track,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");assert.equal(await page.locator("#printManual").getAttribute("role"),"switch");
     await captureOptions("booklet-advanced-dark-tablet");
     await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
     await openFocused("ocr");await checkOptions("OCR tablet");
@@ -508,7 +536,7 @@ async function run(browserType,name){
     await page.locator("#annotationExpand").click();assert.ok(await page.locator("#annotationPanel").evaluate(e=>e.classList.contains("annotation-expanded")));
     // Keep the whole paper visible during the browser's synthetic gestures.
     await page.setViewportSize({width:820,height:1800});
-    await page.locator('[data-mark="rect"]').click();await page.locator("#markFill").check();
+    await page.locator('[data-mark="rect"]').click();assert.equal(await page.locator("#annotationOptionHeading").textContent(),"Rectángulo");await page.locator("#markFill").check();
     await page.locator("#markColor").fill("#ff0000");
     await dragMark([.1,.1],[.3,.2]);await markCount(1);
     await page.locator('[data-mark="highlight"]').click();await dragMark([.1,.28],[.4,.36]);await markCount(2);
