@@ -6,6 +6,15 @@ import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
 import {PDFDocument,PDFOperator,PDFName,PDFHexString,rgb} from "pdf-lib";
 import {zipSync,unzipSync} from "fflate";
+
+// Exercise the visible choice, not a hidden implementation detail.
+async function selectStudioOption(page,id,value){
+  const button=page.locator('[data-segments="'+id+'"] button[data-value="'+value+'"]');
+  await button.click();
+  assert.equal(await page.locator("#"+id).inputValue(),value,id+" native value");
+  assert.equal(await button.getAttribute("aria-checked"),"true",id+" segment state");
+}
+
 const roots={"/LibellusStudio/":resolve("dist-studio"),"/Libellus/":resolve("dist")},types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".otf":"font/otf"};
 const studioBuild=JSON.parse(await readFile(resolve(roots["/LibellusStudio/"],"build-info.json"),"utf8"));
 const upgradeId=studioBuild.build==="f".repeat(20)?"e".repeat(20):"f".repeat(20);
@@ -92,6 +101,16 @@ async function run(browserType,name){
     const a4=wordFixture(11906,16838),a5=wordFixture(8391,11906);
     await page.locator("#wordFile").setInputFiles(wordFile(a4));
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A4 vertical"));
+    assert.match(await page.locator("#wordFileLabel").textContent(),/\.docx$/i);
+    const wordViewport=page.viewportSize();
+    await page.setViewportSize({width:1024,height:768});
+    assert.ok(await page.locator(".word-output").isVisible(),"Word output placeholder on wide screen");
+    assert.ok(await page.locator(".word-split").evaluate(e=>e.querySelector(".word-output").getBoundingClientRect().left>e.querySelector(".word-inspector").getBoundingClientRect().right));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Word landscape overflow");
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.locator(".word-output").isHidden(),"no empty Word output panel on phone");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"Word phone overflow");
+    await page.setViewportSize(wordViewport);
     if(studioBuild.wordDelivery==="local-package"){assert.ok(await page.locator("#wordConvert").isEnabled());assert.ok(await page.locator("#wordCompare").isEnabled());}
     await page.locator("#wordPrepare").click();
     const [downloadWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
@@ -114,13 +133,13 @@ async function run(browserType,name){
     await page.locator("#wordFile").setInputFiles(wordFile(mixed));
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("mixtos"));
     assert.ok(await page.locator("#wordPrepare").isDisabled());
-    await page.locator("#wordMode").selectOption("adapt");assert.ok(await page.locator("#wordPrepare").isEnabled());
+    await selectStudioOption(page,"wordMode","adapt");assert.ok(await page.locator("#wordPrepare").isEnabled());
     // Wide fixed table: auto cannot silently clip; explicit adaptation changes widths.
     const table='<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="8500"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4250"/><w:gridCol w:w="4250"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>amaveramus</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="4250" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>ἄνθρωπος</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
     await page.locator("#wordFile").setInputFiles(wordFile(wordFixture(11906,16838,table)));
     await page.waitForFunction(()=>document.querySelector("#wordDecision").textContent.includes("desbordar"));
     assert.ok(await page.locator("#wordPrepare").isDisabled());
-    await page.locator("#wordMode").selectOption("adapt");
+    await selectStudioOption(page,"wordMode","adapt");
     await page.locator("#wordPrepare").click();
     const [adjustedWord]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
     const adjustedXml=new TextDecoder().decode(unzipSync(new Uint8Array(await readFile(await adjustedWord.path())))["word/document.xml"]);
@@ -128,11 +147,11 @@ async function run(browserType,name){
     const impossible=table.replace("amaveramus","supercalifragilisticoespialidoso".repeat(12));
     await page.locator("#wordFile").setInputFiles(wordFile(wordFixture(11906,16838,impossible)));
     await page.waitForFunction(()=>document.querySelector("#wordDecision").textContent.includes("desbordar"));
-    await page.locator("#wordMode").selectOption("adapt");await page.locator("#wordMargins").selectOption("booklet");
+    await selectStudioOption(page,"wordMode","adapt");await selectStudioOption(page,"wordMargins","booklet");
     await page.locator("#wordPrepare").click();
     await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.includes("necesita aproximadamente"));
     assert.equal(await page.locator("#wordResults a").count(),0);
-    await page.locator("#wordMode").selectOption("scale");assert.ok(await page.locator("#wordPrepare").isEnabled());
+    await selectStudioOption(page,"wordMode","scale");assert.ok(await page.locator("#wordPrepare").isEnabled());
     await page.locator("#homeButton").click();
     }
 
@@ -148,17 +167,44 @@ async function run(browserType,name){
       const result=await page.evaluate(()=>{
         const workspace=document.querySelector("#workspace"),boundary=workspace.getBoundingClientRect(),problems=[];
         const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden";
-        for(const e of workspace.querySelectorAll(".fields>label,.stack-label,.checks>label.check,.option-group,.action-row")){
+        for(const e of workspace.querySelectorAll(".fields>label,.segmented-field,.stack-label,.checks>label.check,.option-group,.action-row")){
           if(!visible(e))continue;
           const r=e.getBoundingClientRect();
           if(r.left<boundary.left-2||r.right>boundary.right+2||e.scrollWidth>e.clientWidth+3)problems.push((e.id||e.textContent.trim().slice(0,44))+" overflow");
         }
-        for(const e of workspace.querySelectorAll(".fields select,.fields input:not([type=checkbox]),.action-row>button,.checks>label.check")){
+        for(const e of workspace.querySelectorAll(".fields select,.fields input:not([type=checkbox]),.segments>button,.action-row>button,.checks>label.check,.annotation-tools button,.page-nav-arrow")){
           if(visible(e)&&e.getBoundingClientRect().height<40)problems.push((e.id||e.textContent.trim().slice(0,44))+" too small");
+        }
+        for(const group of workspace.querySelectorAll("[data-segments]")){
+          if(!visible(group))continue;
+          const select=document.getElementById(group.dataset.segments),buttons=Array.from(group.querySelectorAll("button"));
+          const active=buttons.filter(b=>b.getAttribute("aria-checked")==="true"),enabled=buttons.filter(b=>!b.disabled);
+          if(!select||!select.hidden||group.getAttribute("role")!=="radiogroup"||!document.getElementById(group.getAttribute("aria-labelledby")))problems.push(group.dataset.segments+" missing accessible group");
+          if(active.length!==1||active[0]?.dataset.value!==select?.value)problems.push(group.dataset.segments+" state mismatch");
+          if(buttons.filter(b=>b.tabIndex===0).length!==(enabled.length?1:0))problems.push(group.dataset.segments+" keyboard tab stop mismatch");
+          if(buttons.some(b=>!b.getAttribute("aria-label")||b.disabled!==(select.disabled||Array.from(select.options).find(o=>o.value===b.dataset.value).disabled)))problems.push(group.dataset.segments+" disabled/name mismatch");
+        }
+        // Toolbar commands and standalone switches can overflow without
+        // causing document-level scrolling (for example a flex-shrunk primary).
+        for(const e of workspace.querySelectorAll("button:not(.thumbnail):not(.handle):not(.crop-handle),.page-top,.download,.check")){
+          if(!visible(e))continue;
+          const r=e.getBoundingClientRect();
+          if(!r.width||!r.height)continue;
+          if(r.left<boundary.left-3||r.right>boundary.right+3||e.scrollWidth>e.clientWidth+4)problems.push((e.id||e.textContent.trim().slice(0,44))+" clipped");
         }
         return {problems,width:document.documentElement.scrollWidth,inner:innerWidth};
       });
       assert.deepEqual(result.problems,[],label+" option layout");assert.ok(result.width<=result.inner+2,label+" page overflow");
+    };
+
+    const checkDocumentSplit=async(panel,sideBySide)=>{
+      const result=await page.locator("#"+panel+" .document-split").evaluate(e=>{
+        const a=e.querySelector(".workspace-inspector").getBoundingClientRect(),b=e.querySelector(".document-stage").getBoundingClientRect();
+        return {a:{left:a.left,right:a.right,top:a.top,bottom:a.bottom},b:{left:b.left,right:b.right,top:b.top,bottom:b.bottom},width:document.documentElement.scrollWidth,inner:innerWidth};
+      });
+      if(sideBySide)assert.ok(result.b.left>=result.a.right+6,panel+" preview must be beside settings");
+      else assert.ok(result.b.top>=result.a.bottom-1,panel+" preview must follow settings");
+      assert.ok(result.width<=result.inner+2,panel+" document split overflow");
     };
     const focusedTools={
       organize:null,extract:null,split:"splitPanel",interleave:"interleavePanel",booklet:"bookletPanel",
@@ -185,6 +231,25 @@ async function run(browserType,name){
     await openFocused("compress");
     await page.locator("#files").setInputFiles(file);
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===3);
+    // Real loaded document, including conditional and narrow-inspector layouts.
+    // The full engine/output assertions below remain unchanged.
+    for(const [tool,panel] of Object.entries(focusedTools)){
+      if(tool==="protect"&&!protectionEnabled)continue;
+      await openFocused(tool);
+      if(tool==="annotate")await page.waitForFunction(()=>!document.querySelector("#annotationViewport").hidden&&!document.querySelector("#layoutToggle").disabled,{},{timeout:60000});
+      assert.equal(await page.locator(".page-card").count(),3,tool+" retained document");
+      assert.deepEqual(await visiblePanels(),panel?[panel]:[],tool+" loaded unrelated options");
+      for(const size of [{width:320,height:780},{width:360,height:800},{width:390,height:844},{width:600,height:900},{width:700,height:900},{width:900,height:768},{width:1024,height:768}]){
+        await page.setViewportSize(size);
+        await checkOptions(tool+" loaded "+size.width+" dark");
+      }
+      await page.setViewportSize({width:390,height:844});
+      await page.locator("#theme").click();
+      await checkOptions(tool+" loaded phone light");
+      await page.locator("#theme").click();
+    }
+    await page.setViewportSize({width:820,height:1180});
+    await openFocused("compress");
     assert.ok(!(await page.locator("#pageSelectionPanel").evaluate(e=>e.open)));
     assert.ok(await page.locator("#pages").isHidden());assert.ok(await page.locator("#convertRun").isVisible());
     assert.equal(await page.locator("#compressionFields").evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(0, 0, 0)");
@@ -196,8 +261,11 @@ async function run(browserType,name){
     await captureOptions("compress-light-tablet");
     await page.setViewportSize({width:320,height:780});await checkOptions("compress light mobile");await captureOptions("compress-light-phone");
     await page.setViewportSize({width:820,height:1180});await page.locator("#theme").click();assert.equal(await page.locator("html").getAttribute("data-theme"),"dark");
-    await page.locator("#convertScope").selectOption("selection");
+    await page.locator('[data-segments="convertScope"] button[data-value="all"]').focus();await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator("#convertScope").inputValue(),"selection");assert.equal(await page.locator('[data-segments="convertScope"] button[data-value="selection"]').getAttribute("aria-checked"),"true");
     assert.ok(await page.locator("#pageSelectionPanel").evaluate(e=>e.open));assert.ok(await page.locator("#organizerActions").isHidden());
+    await selectStudioOption(page,"convertScope","all");assert.ok(!(await page.locator("#pageSelectionPanel").evaluate(e=>e.open)));
+    await selectStudioOption(page,"convertScope","selection");assert.ok(await page.locator("#pageSelectionPanel").evaluate(e=>e.open));
     await page.locator("#none").click();await page.locator(".page-card input").nth(1).check();
     await page.locator("#convertRun").click();await page.waitForFunction(()=>!document.querySelector("#convertRun").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const readFocused=async()=>PDFDocument.load(Uint8Array.from(await page.locator("#downloads a[download]").first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())))));
@@ -217,8 +285,11 @@ async function run(browserType,name){
     await openFocused("crop");
     assert.ok(await page.locator("#cropOptions").isVisible());assert.ok(await page.locator("#resizeOptions").isHidden());assert.ok(await page.locator("#watermarkOptions").isHidden());
     await captureOptions("crop-dark-tablet");
-    await page.locator("#editScope").selectOption("selection");await page.locator("#cropLeft").fill("5");await page.locator("#editPreview").click();
+    await selectStudioOption(page,"editScope","selection");await page.locator("#cropLeft").fill("5");await page.locator("#editPreview").click();
     await page.waitForFunction(()=>document.querySelector("#editAfter canvas")&&!document.querySelector("#editPreview").disabled);
+    await page.setViewportSize({width:1024,height:768});await checkDocumentSplit("editPanel",true);await checkOptions("crop landscape");await captureOptions("crop-dark-landscape");
+    await page.setViewportSize({width:390,height:844});await checkDocumentSplit("editPanel",false);await checkOptions("crop phone");
+    await page.setViewportSize({width:820,height:1180});
     await page.locator("#cropLeft").fill("6");
     assert.equal(await page.locator("#editAfter canvas").count(),0);assert.equal(await page.locator("#editBefore canvas").count(),1);
     assert.match(await page.locator("#editAfterState").innerText(),/Ajustes modificados/);
@@ -227,16 +298,19 @@ async function run(browserType,name){
     await page.locator("#exportAll").click();await page.waitForFunction(()=>!document.querySelector("#exportAll").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     const croppedFocused=await readFocused();assert.equal(croppedFocused.getPage(0).getWidth(),200);assert.ok(Math.abs(croppedFocused.getPage(1).getWidth()-(210-5*72/25.4))<.01);
     await openFocused("booklet");assert.ok(await page.locator("#printCutRow").isHidden());
+    await page.setViewportSize({width:1024,height:768});await checkDocumentSplit("bookletPanel",true);await checkOptions("booklet landscape");
+    await page.setViewportSize({width:820,height:1180});
     assert.ok(!(await page.locator("#printAdvanced").evaluate(e=>e.open)));
-    await page.locator("#printInput").selectOption("double");assert.ok(await page.locator("#printCutRow").isVisible());
+    assert.ok(await page.locator("#backRow").isVisible());assert.ok(await page.locator("#marksRow").isVisible());
+    await selectStudioOption(page,"printInput","double");assert.ok(await page.locator("#printCutRow").isVisible());
     await page.locator("#printCut").fill("");
-    await page.locator("#printInput").selectOption("single");assert.ok(await page.locator("#printCutRow").isHidden());
+    await selectStudioOption(page,"printInput","single");assert.ok(await page.locator("#printCutRow").isHidden());
     await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     assert.equal((await readFocused()).getPageCount(),2);
-    await page.locator("#printMode").selectOption("split");assert.ok(await page.locator("#printInputRow").isHidden());assert.ok(await page.locator("#printCutRow").isVisible());
+    await selectStudioOption(page,"printMode","split");assert.ok(await page.locator("#printInputRow").isHidden());assert.ok(await page.locator("#printCutRow").isVisible());
     await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled);
     assert.match(await page.locator("#status").innerText(),/Revisa los valores/);assert.equal(await page.locator("#downloads a[download]").count(),0);
-    await page.locator("#printCut").fill("50");await page.locator("#printMode").selectOption("booklet");
+    await page.locator("#printCut").fill("50");await selectStudioOption(page,"printMode","booklet");
     await page.locator("#printAdvanced > summary").click();
     await page.locator("#margin").fill("0.3");await page.locator("#bookletExport").click();await page.waitForFunction(()=>!document.querySelector("#bookletExport").disabled);
     assert.match(await page.locator("#status").innerText(),/Revisa los valores/);assert.equal(await page.locator("#downloads a[download]").count(),0);
@@ -245,17 +319,19 @@ async function run(browserType,name){
     await page.locator("#calibrate").click();await page.waitForFunction(()=>!document.querySelector("#calibrate").disabled&&document.querySelectorAll("#downloads a[download]").length===1);
     assert.equal((await readFocused()).getPageCount(),4);await page.locator("#margin").fill("0");
     await page.locator("#printManual").check();assert.ok(await page.locator("#printReverseRow").isVisible());
-    const checkStyle=await page.locator("#printManualRow").evaluate(e=>({border:getComputedStyle(e).borderColor,accent:getComputedStyle(e.querySelector("input")).accentColor,background:getComputedStyle(e).backgroundColor}));
-    assert.equal(checkStyle.border,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");
+    const checkStyle=await page.locator("#printManualRow").evaluate(e=>{const input=e.querySelector("input"),style=getComputedStyle(input);return {checked:input.checked,appearance:style.appearance,track:style.backgroundColor,accent:style.accentColor,background:getComputedStyle(e).backgroundColor};});
+    assert.equal(checkStyle.checked,true);assert.equal(checkStyle.appearance,"none");assert.equal(checkStyle.track,checkStyle.accent);assert.equal(checkStyle.background,"rgb(0, 0, 0)");assert.equal(await page.locator("#printManual").getAttribute("role"),"switch");
     await captureOptions("booklet-advanced-dark-tablet");
     await page.locator("#printManual").uncheck();assert.ok(await page.locator("#printReverseRow").isHidden());
     await openFocused("ocr");await checkOptions("OCR tablet");
     await page.locator("#theme").click();await captureOptions("ocr-light-tablet");
     await page.setViewportSize({width:320,height:780});await checkOptions("OCR light mobile");await captureOptions("ocr-light-phone");
     await page.setViewportSize({width:820,height:1180});await page.locator("#theme").click();
-    await openFocused("metadata");await page.locator("#metaMode").selectOption("strip");assert.match(await page.locator("#exportSettingsText").innerText(),/Metadatos: eliminar/);
+    await openFocused("metadata");await selectStudioOption(page,"metaMode","strip");assert.match(await page.locator("#exportSettingsText").innerText(),/Metadatos: eliminar/);
     await openFocused("number");assert.ok(await page.locator("#exportAll").isDisabled());await page.locator("#numberPages").check();assert.match(await page.locator("#exportSettingsText").innerText(),/Numeración activada/);assert.ok(!(await page.locator("#exportAll").isDisabled()));await page.locator("#numberPages").uncheck();
     await openFocused("organize");assert.deepEqual(await page.locator(".page-card").evaluateAll(els=>els.map(e=>e.dataset.id)),idsBefore);
+    await page.setViewportSize({width:1024,height:768});assert.ok(await page.locator("#editor").evaluate(e=>e.querySelector(".page-grid-stage").getBoundingClientRect().left>e.querySelector(".commands").getBoundingClientRect().right));await checkOptions("organize landscape");
+    await page.setViewportSize({width:820,height:1180});
     assert.ok((await page.locator(".page-source").nth(1).innerText()).includes("editada"));await page.locator("#undo").click();
     assert.ok(!(await page.locator(".page-source").nth(1).innerText()).includes("editada"));
     // Mixed imports: reject damaged/empty PDFs without disturbing earlier
@@ -266,6 +342,8 @@ async function run(browserType,name){
     await page.locator("#files").setInputFiles([bad,otherFile,emptyFile]);
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===4);
     assert.match(await page.locator("#status").innerText(),/dañado\.pdf/);assert.match(await page.locator("#status").innerText(),/vacío\.pdf/);
+    assert.ok(await page.locator("#statusBar").isVisible());assert.equal(await page.locator("#statusBar").getAttribute("data-kind"),"notice");
+    await page.locator("#dismissStatus").click();assert.ok(await page.locator("#statusBar").isHidden());
     await page.locator("#undo").click();assert.equal(await page.locator(".page-card").count(),3);assert.match(await page.locator("#counts").innerText(),/2 documento/);
     await page.locator("#redo").click();assert.equal(await page.locator(".page-card").count(),4);
     await page.locator("#undo").click();await page.locator("#all").click();await page.locator("#right").click();
@@ -277,15 +355,15 @@ async function run(browserType,name){
     await page.locator('input[name="ocrLang"][value="spa"]').check();
     // Reset settings intentionally modified by this focused test before the
     // independent end-to-end suite. Closing documents does not reset tool UI.
-    await openFocused("crop");await page.locator("#editScope").selectOption("all");await page.locator("#cropLeft").fill("0");
-    await openFocused("compress");await page.locator("#convertScope").selectOption("all");
+    await openFocused("crop");await selectStudioOption(page,"editScope","all");await page.locator("#cropLeft").fill("0");
+    await openFocused("compress");await selectStudioOption(page,"convertScope","all");
     await openFocused("organize");page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     // The second page is deliberately too small for the watermark. An
     // apparently successful first page must never commit a broken operation.
     const awkward=await PDFDocument.create();awkward.addPage([240,300]);awkward.addPage([8,8]);
     await openFocused("watermark");await page.locator("#files").setInputFiles({name:"mixed-sizes.pdf",mimeType:"application/pdf",buffer:Buffer.from(await awkward.save())});
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===2);
-    await page.locator("#editScope").selectOption("all");await page.locator("#watermarkText").fill("BORRADOR DE PRUEBA");
+    await selectStudioOption(page,"editScope","all");await page.locator("#watermarkText").fill("BORRADOR DE PRUEBA");
     await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
     assert.match(await page.locator("#status").innerText(),/marca de agua no cabe/);
     assert.ok((await page.locator(".page-source").allTextContents()).every(x=>!x.includes("editada")));
@@ -322,12 +400,12 @@ async function run(browserType,name){
     await page.locator("#none").click();await page.locator(".page-card input").first().check();await page.locator("#exportSelected").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),1);
     await page.locator("#splitPanel summary").click();await page.locator("#splitSize").fill("2");await page.locator("#splitExport").click();await ready(3);
     const lengths=await Promise.all((await page.locator("#downloads a[download]").all()).map(async a=>(await PDFDocument.load(Uint8Array.from(await a.evaluate(async el=>Array.from(new Uint8Array(await(await fetch(el.href)).arrayBuffer())))))).getPageCount()));assert.deepEqual(lengths,[2,2,1]);
-    await page.locator("#splitMode").selectOption("intervals");await page.locator("#splitIntervals").fill("1-2;2-4");assert.ok(await page.locator("#splitExport").isDisabled());
+    await selectStudioOption(page,"splitMode","intervals");await page.locator("#splitIntervals").fill("1-2;2-4");assert.ok(await page.locator("#splitExport").isDisabled());
     await page.locator("#splitIntervals").fill("1,3; 5,2");assert.match(await page.locator("#splitInfo").innerText(),/1 página no incluida/);
     page.once("dialog",d=>d.dismiss());await page.locator("#splitExport").click();assert.equal(await page.locator("#downloads a[download]").count(),0);
     page.once("dialog",d=>d.accept());await page.locator("#splitExport").click();await ready(2);
     assert.deepEqual((await loadOutput()).getPages().map(p=>p.getWidth()),[220,210]);
-    await page.locator("#splitMode").selectOption("parity");await page.locator("#splitExport").click();await ready(2);
+    await selectStudioOption(page,"splitMode","parity");await page.locator("#splitExport").click();await ready(2);
     assert.deepEqual(await page.locator("#downloads a[download]").allTextContents(),["Libellus_impares.pdf","Libellus_pares.pdf"]);
     assert.equal((await loadOutput()).getPageCount(),3);
     await page.locator("#selectOdd").click();assert.equal(await page.locator(".page-card input:checked").count(),3);
@@ -362,8 +440,8 @@ async function run(browserType,name){
     assert.ok(await page.locator("#cropRect").isVisible());
     await page.locator("#applyEdit").click();await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===2&&!document.querySelector("#exportAll").disabled);
     await page.locator("#exportAll").click();await ready(1);const cropped=await loadOutput();assert.ok(Math.abs(cropped.getPage(0).getWidth()-(240-10*72/25.4))<.01);
-    await page.locator("#editKind").selectOption("resize");await page.locator("#resizePaper").selectOption("a5");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
-    await page.locator("#editKind").selectOption("watermark");await page.locator("#watermarkText").fill("BORRADOR");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    await selectStudioOption(page,"editKind","resize");await selectStudioOption(page,"resizePaper","a5");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
+    await selectStudioOption(page,"editKind","watermark");await page.locator("#watermarkText").fill("BORRADOR");await page.locator("#applyEdit").click();await page.waitForFunction(()=>!document.querySelector("#applyEdit").disabled);
     await page.locator("#numberPanel summary").click();await page.waitForFunction(()=>document.querySelector("#numberAudit").textContent.includes("Sin numeración detectable"),{},{timeout:60000});
     await page.locator("#offerNumbers").click();await page.locator("#footerFont").selectOption("pagella");await page.locator("#numberPreview").click();await page.waitForFunction(()=>document.querySelectorAll("#numberVisual canvas").length===1&&!document.querySelector("#numberPreview").disabled);
     await page.locator("#exportAll").click();await ready(1);const finalPDF=await loadOutput();assert.ok(Math.abs(finalPDF.getPage(0).getWidth()-148*72/25.4)<.01);
@@ -371,13 +449,14 @@ async function run(browserType,name){
     assert.match(finalText,/BORRADOR/);assert.match(finalText,/1\s*\|\s*2/);
     await page.locator("#numberPages").uncheck();await page.locator("#bookletPanel > summary").click();await page.locator("#printPreview").click();
     await page.waitForFunction(()=>document.querySelectorAll("#printVisual canvas").length===1&&!document.querySelector("#printView").disabled);
-    await page.locator("#printView").selectOption("read");await page.waitForFunction(()=>document.querySelector(".fold-spread")&&!document.querySelector("#printNext").disabled);
+    await selectStudioOption(page,"printView","read");await page.waitForFunction(()=>document.querySelector(".fold-spread")&&!document.querySelector("#printNext").disabled);
     await page.locator("#printNext").click();await page.waitForFunction(()=>document.querySelectorAll(".fold-spread canvas").length===2&&!document.querySelector("#printView").disabled);
     await page.locator("#printZoomIn").click();await page.waitForFunction(()=>document.querySelector("#printZoomReset").textContent==="125 %"&&!document.querySelector("#printView").disabled);
     await page.locator("#printExpand").click();assert.ok(await page.locator("#printPreviewPanel").evaluate(e=>e.classList.contains("expanded")));await page.keyboard.press("Escape");
-    await page.locator("#printView").selectOption("scheme");await page.waitForFunction(()=>document.querySelector(".print-scheme")&&!document.querySelector("#printView").disabled);
+    await selectStudioOption(page,"printView","scheme");await page.waitForFunction(()=>document.querySelector(".print-scheme")&&!document.querySelector("#printView").disabled);
     await page.locator(".printer-profiles summary").click();await page.locator("#profileName").fill("Aula");await page.locator("#profileSave").click();assert.equal(await page.locator("#printProfile").inputValue(),"Aula");
-    await page.locator("#paper").selectOption("a3");await page.locator("#profileApply").click();assert.equal(await page.locator("#paper").inputValue(),"a4");
+    await selectStudioOption(page,"paper","a3");await page.locator("#profileApply").click();assert.equal(await page.locator("#paper").inputValue(),"a4");assert.equal(await page.locator('[data-segments="paper"] button[data-value="a4"]').getAttribute("aria-checked"),"true");
+    assert.equal(await page.locator("#statusBar").getAttribute("data-kind"),"success");await page.waitForFunction(()=>document.querySelector("#statusBar").hidden,{},{timeout:9000});
     await page.locator("#printProof").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),2);
     await page.locator("#calibrate").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),4);
 
@@ -394,7 +473,7 @@ async function run(browserType,name){
       const png=await new Promise(r=>c.toBlob(r,"image/png"));return {jpg,png:Array.from(new Uint8Array(await png.arrayBuffer()))};
     });
     const jpgFile={name:"foto.jpg",mimeType:"image/jpeg",buffer:Buffer.from(images.jpg)},pngFile={name:"dibujo.png",mimeType:"image/png",buffer:Buffer.from(images.png)};
-    await page.locator("#imagePaper").selectOption("original");await page.locator("#imageDpi").selectOption("150");await page.locator("#files").setInputFiles([jpgFile,pngFile]);
+    await selectStudioOption(page,"imagePaper","original");await selectStudioOption(page,"imageDpi","150");await page.locator("#files").setInputFiles([jpgFile,pngFile]);
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".thumbnail[data-rendered=true]").length===2,{},{timeout:60000});
     assert.deepEqual(await labels(),["foto.jpg · p. 1","dibujo.png · p. 1"]);
     await page.locator("#exportAll").click();await ready(1);const imgPDF=await loadOutput();
@@ -407,16 +486,16 @@ async function run(browserType,name){
       assert.equal(v.getUint32(off,true),0x02014b50);assert.equal(v.getUint32(bytes.length-22,true),0x06054b50);return items;
     };
     await page.locator("#homeButton").click();await page.locator('[data-tool="pdfimages"]').click();
-    await page.locator("#convertDpi").selectOption("150");await page.locator("#convertFormat").selectOption("png");await page.locator("#convertRun").click();await ready(1);
+    await selectStudioOption(page,"convertDpi","150");await selectStudioOption(page,"convertFormat","png");await page.locator("#convertRun").click();await ready(1);
     assert.equal(await page.locator("#downloads a[download]").first().innerText(),"Libellus_paginas.zip");
     const pngs=readStoredZip(await outputBytes());assert.deepEqual(pngs.map(x=>x.name),["pagina_0001.png","pagina_0002.png"]);
     const dims=pngs.map(x=>{const v=new DataView(x.data.buffer,x.data.byteOffset,x.data.byteLength);assert.equal(v.getUint32(0),0x89504e47);return [v.getUint32(16),v.getUint32(20)];});
     assert.deepEqual(dims,[[640,480],[120,200]]);
     const pngPixel=await page.evaluate(async data=>{const blob=new Blob([new Uint8Array(data)],{type:"image/png"}),url=URL.createObjectURL(blob);try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=url;});const c=document.createElement("canvas");c.width=img.naturalWidth;c.height=img.naturalHeight;const ctx=c.getContext("2d");ctx.drawImage(img,0,0);return [Array.from(ctx.getImageData(20,50,1,1).data),Array.from(ctx.getImageData(100,50,1,1).data)];}finally{URL.revokeObjectURL(url);}},Array.from(pngs[1].data));
     assert.deepEqual(pngPixel,[[255,0,0,255],[255,255,255,255]]);
-    await page.locator("#convertFormat").selectOption("jpeg");await page.locator("#convertRun").click();await ready(1);const jpgs=readStoredZip(await outputBytes());assert.equal(jpgs.length,2);assert.deepEqual([...jpgs[0].data.slice(0,3)],[255,216,255]);
-    await page.locator("#convertKind").selectOption("embedded");await page.locator("#convertRun").click();await ready(1);const extracted=readStoredZip(await outputBytes());assert.equal(extracted.length,2);assert.ok(extracted.every(x=>/imagen_\d+\.png$/.test(x.name)));
-    await page.locator("#convertKind").selectOption("gray");page.once("dialog",d=>d.dismiss());await page.locator("#convertRun").click();assert.equal(await page.locator("#downloads a[download]").count(),0);
+    await selectStudioOption(page,"convertFormat","jpeg");await page.locator("#convertRun").click();await ready(1);const jpgs=readStoredZip(await outputBytes());assert.equal(jpgs.length,2);assert.deepEqual([...jpgs[0].data.slice(0,3)],[255,216,255]);
+    await selectStudioOption(page,"convertKind","embedded");await page.locator("#convertRun").click();await ready(1);const extracted=readStoredZip(await outputBytes());assert.equal(extracted.length,2);assert.ok(extracted.every(x=>/imagen_\d+\.png$/.test(x.name)));
+    await selectStudioOption(page,"convertKind","gray");page.once("dialog",d=>d.dismiss());await page.locator("#convertRun").click();assert.equal(await page.locator("#downloads a[download]").count(),0);
     page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);const grayPDF=await loadOutput();assert.equal(grayPDF.getPageCount(),2);
     assert.ok(Math.abs(grayPDF.getPage(0).getWidth()-640*72/150)<.01);
     const grayPixel=await page.locator("#downloads a[download]").first().evaluate(async a=>{const build=await(await fetch("./build-info.json")).json(),r=await import(new URL("./assets/"+build.build+"/renderer.mjs",location.href).href),doc=await r.openRendered(await(await fetch(a.href)).arrayBuffer());try{const canvas=await r.renderCanvas(doc,1,200),p=Array.from(canvas.getContext("2d").getImageData(20,50,1,1).data);r.disposeCanvas(canvas);return p;}finally{await doc.destroy();}});
@@ -426,7 +505,7 @@ async function run(browserType,name){
     const mixedFile={name:"mixto.pdf",mimeType:"application/pdf",buffer:Buffer.from(await mixed.save())};
     page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     await page.locator("#files").setInputFiles(mixedFile);await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===1);
-    await page.locator("#convertKind").selectOption("compress");await page.locator("#compressionMode").selectOption("vector");await page.locator("#compressionLevel").selectOption("small");
+    await selectStudioOption(page,"convertKind","compress");await selectStudioOption(page,"compressionMode","vector");await selectStudioOption(page,"compressionLevel","small");
     // A previous independent export is not a byte-exact baseline: its
     // generated Info timestamps (and hence compressed xref offsets) differ.
     // Test against the actual bytes fed to this invocation of the optimizer.
@@ -437,12 +516,12 @@ async function run(browserType,name){
     assert.match(await getOutputText(),/Texto seleccionable de prueba/);
     const report=await page.locator("#conversionResult").innerText();assert.match(report,/JPEG recomprimidos/);
     console.log(name+": compresión conservadora "+before+" -> "+compressed.length+" bytes · "+report);
-    await page.locator("#compressionMode").selectOption("raster");page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);
+    await selectStudioOption(page,"compressionMode","raster");page.once("dialog",d=>d.accept());await page.locator("#convertRun").click();await ready(1);
     const rasterBytes=await outputBytes(),rasterSizes=await compressionSizes();assert.ok(Number.isSafeInteger(rasterSizes.input)&&rasterSizes.input>0);assert.equal(rasterBytes.length,rasterSizes.output);assert.ok(rasterBytes.length<=rasterSizes.input);
     const rasterName=await page.locator("#downloads a[download]").first().innerText();
     if(rasterName==="Libellus_comprimido.pdf")assert.equal((await getOutputText()).trim(),"");
     else{assert.equal(rasterName,"Libellus_sin_rasterizar.pdf");assert.match(await getOutputText(),/Texto seleccionable de prueba/);}
-    await page.locator("#convertKind").selectOption("text");await page.locator("#convertRun").click();await ready(1);assert.match(new TextDecoder().decode(await outputBytes()),/Texto seleccionable de prueba/);
+    await selectStudioOption(page,"convertKind","text");await page.locator("#convertRun").click();await ready(1);assert.match(new TextDecoder().decode(await outputBytes()),/Texto seleccionable de prueba/);
     assert.match(await page.locator("#conversionResult").innerText(),/1 de 1 páginas/);
 
     // Draw real annotations over the rendered PDF; inspect the exported text
@@ -465,7 +544,7 @@ async function run(browserType,name){
     await page.locator("#annotationExpand").click();assert.ok(await page.locator("#annotationPanel").evaluate(e=>e.classList.contains("annotation-expanded")));
     // Keep the whole paper visible during the browser's synthetic gestures.
     await page.setViewportSize({width:820,height:1800});
-    await page.locator('[data-mark="rect"]').click();await page.locator("#markFill").check();
+    await page.locator('[data-mark="rect"]').click();assert.equal(await page.locator("#annotationOptionHeading").textContent(),"Rectángulo");await page.locator("#markFill").check();
     await page.locator("#markColor").fill("#ff0000");
     await dragMark([.1,.1],[.3,.2]);await markCount(1);
     await page.locator('[data-mark="highlight"]').click();await dragMark([.1,.28],[.4,.36]);await markCount(2);
@@ -502,7 +581,7 @@ async function run(browserType,name){
     await context.setOffline(true);await page.reload({waitUntil:"load"});assert.equal(await page.locator("#studioVersion").textContent(),"Procesamiento local · Studio "+studioBuild.version);assert.equal(await page.locator("#accent").inputValue(),"blue");await page.locator('[data-tool="organize"]').click();assert.equal(await page.locator("#workspace").getAttribute("data-layout"),"focused");await page.locator("#layoutToggle").click();await page.locator("#files").setInputFiles(file);await page.waitForFunction(()=>document.querySelectorAll(".thumbnail[data-rendered=true]").length===3&&!document.querySelector("#exportAll").disabled,{},{timeout:60000});
     await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
     await page.locator("#bookletPanel > summary").click();await page.locator(".printer-profiles summary").click();assert.ok(await page.locator("#printProfile option").filter({hasText:"Aula"}).count());
-    await page.locator("#conversionPanel > summary").click();await page.locator("#convertKind").selectOption("text");await page.locator("#convertRun").click();await ready(1);assert.match(await page.locator("#conversionResult").innerText(),/0 de 3 páginas/);
+    await page.locator("#conversionPanel > summary").click();await selectStudioOption(page,"convertKind","text");await page.locator("#convertRun").click();await ready(1);assert.match(await page.locator("#conversionResult").innerText(),/0 de 3 páginas/);
     await page.locator("#homeButton").click();await page.locator('[data-tool="annotate"]').click();await annotationReady();
     await page.locator('[data-mark="line"]').click();await page.setViewportSize({width:820,height:1800});await dragMark([.1,.2],[.4,.2]);await markCount(1);
     await page.locator("#exportAll").click();await ready(1);assert.equal((await loadOutput()).getPageCount(),3);
@@ -515,7 +594,7 @@ async function run(browserType,name){
     await page.locator("#reverse").click();assert.match(await page.locator("#bookmarkList").innerText(),/2 · Unidad II/);
     await page.locator("#homeButton").click();await page.locator('[data-tool="metadata"]').click();
     await page.locator("#metaSource").selectOption({label:"sample.pdf"});await page.waitForFunction(()=>!document.querySelector("#metaCopy").disabled);
-    await page.locator("#metaMode").selectOption("edit");await page.locator("#metaTitle").fill("Cuaderno de griego");await page.locator("#metaAuthor").fill("Profesor");
+    await selectStudioOption(page,"metaMode","edit");await page.locator("#metaTitle").fill("Cuaderno de griego");await page.locator("#metaAuthor").fill("Profesor");
     await page.locator("#exportAll").click();await ready(1);
     let metaPDF=await PDFDocument.load(await outputBytes(),{updateMetadata:false});assert.equal(metaPDF.getTitle(),"Cuaderno de griego");assert.equal(metaPDF.getAuthor(),"Profesor");
     const outline=await page.locator("#downloads a[download]").first().evaluate(async a=>{
@@ -523,7 +602,7 @@ async function run(browserType,name){
       try{const items=await doc.getOutline();return await Promise.all(items.map(async item=>({title:item.title,index:await doc.getPageIndex(item.dest[0])})));}finally{await doc.destroy();}
     });
     assert.deepEqual(outline,[{title:"Unidad II · ἄνθρωπος",index:1}]);
-    await page.locator("#metaMode").selectOption("strip");await page.locator("#exportAll").click();await ready(1);
+    await selectStudioOption(page,"metaMode","strip");await page.locator("#exportAll").click();await ready(1);
     metaPDF=await PDFDocument.load(await outputBytes(),{updateMetadata:false});assert.equal(metaPDF.context.trailerInfo.Info,undefined);
     page.once("dialog",d=>d.accept());await page.locator("#reset").click();await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===0);
     const scanData=await page.evaluate(async()=>{
@@ -540,7 +619,7 @@ async function run(browserType,name){
     await page.waitForFunction(()=>!document.querySelector("#files").disabled&&document.querySelectorAll(".page-card").length===2);
     await page.locator("#exportAll").click();await ready(1);
     const baseline=await outputBytes();
-    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await page.locator("#ocrPsm").selectOption("6");
+    await page.locator('input[name="ocrLang"][value="spa"]').uncheck();await page.locator('input[name="ocrLang"][value="lat"]').check();await selectStudioOption(page,"ocrPsm","6");
     // Cancel once the local recognition engine starts loading, not just
     // before entering the operation. Then run the same scan successfully.
     const cancelled=await page.evaluate(()=>new Promise((resolve,reject)=>{
