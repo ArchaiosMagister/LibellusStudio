@@ -73,14 +73,15 @@ export async function refreshWordRuntime(){
 }
 function update(){
   $("wordWorkspace").dataset.hasDocument=String(!!info);
+  $("wordFileLabel").textContent=info?($("wordFile").files[0]?.name||base+".docx"):"Seleccionar DOCX";
   const mode=$("wordMode").value,wide=info?countWideTables(info,$("wordMargins").value):0,action=info?actionFor(info.kind,mode,wide):"choose",valid=!!info&&action!=="choose"&&!working;
   $("wordFile").disabled=working||(clientWordRuntime()&&!engineAvailable()&&!$("wordManual").open);$("wordMode").disabled=!info||working;$("wordMargins").disabled=!info||working||action!=="adapt";$("wordMarginsRow").hidden=action!=="adapt";
   $("wordPrepare").disabled=!valid;$("wordPDF").disabled=!valid;$("wordConvert").disabled=!valid||!engineAvailable()||runtimeChecking||!!info?.unsafe?.length;
   $("wordConvert").hidden=!hasWordRuntime();
   $("wordCompare").hidden=!hasWordRuntime();
   $("wordCompare").disabled=!info||working||!engineAvailable()||runtimeChecking||!canCompareWord(info.kind)||!!info.unsafe.length;
-  $("wordCompareHint").hidden=!hasWordRuntime()||!info;
-  $("wordCompareHint").textContent=info&&canCompareWord(info.kind)?"Compara las tres maquetaciones A5 y descarga sus folletos juntos.":info?.kind==="a5-portrait"?"El documento ya es A5: se conserva intacto, sin generar copias equivalentes.":"La comparación está disponible para documentos A4 verticales.";
+  $("wordCompareHint").hidden=!hasWordRuntime()||!info||canCompareWord(info.kind);
+  $("wordCompareHint").textContent=info&&canCompareWord(info.kind)?"Compara las tres maquetaciones A5 y descarga sus folletos juntos.":info?.kind==="a5-portrait"?"El DOCX ya es A5: se conserva intacto, sin copias equivalentes.":"La comparación está disponible para documentos A4 verticales.";
   $("wordCompareReview").hidden=!compareEntries.some(x=>x.reading&&!x.booklet&&x.warnings?.length);
   $("wordCompareReview").disabled=working;
   $("wordWorkspace").dataset.wordRuntimeStatus=!engineAvailable()?"inactive":runtimeChecking?"checking":runtimeReady===true?"ready":runtimeReady===false?"missing":"unknown";
@@ -94,7 +95,7 @@ function update(){
   $("wordCancel").hidden=!working;
   $("wordReview").hidden=!pendingReview;$("wordReview").disabled=working;
   fontSummary();
-  $("wordEngineInfo").textContent=engineAvailable()?(runtimeChecking?"Comprobando si el motor Word ya está instalado…":runtimeReady===true?"Motor Word instalado.":runtimeReady===null?"No se ha podido comprobar el motor local. Se volverá a comprobar antes de convertir.":clientWordRuntime()?"La primera conversión descargará el motor original del proveedor (descarga grande). Después podrás convertir sin conexión. No se envían documentos ni fuentes.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"La conversión automática no está disponible en esta compilación. Actualiza Libellus Studio o usa el modo manual.";
+  $("wordEngineInfo").textContent=engineAvailable()?(runtimeChecking?"Comprobando motor Word…":runtimeReady===true?"Motor Word instalado.":runtimeReady===null?"No se ha podido comprobar el motor local. Se volverá a comprobar antes de convertir.":clientWordRuntime()?"Primera conversión: descarga grande del motor original. Después, sin conexión. No se envían documentos ni fuentes.":"Motor local experimental: primera conversión descarga unos 236 MiB; después puede trabajar sin conexión.") :hasWordRuntime()?"Activa el motor local antes de seleccionar el DOCX. La PWA se recargará una vez.":"La conversión automática no está disponible en esta compilación. Actualiza Libellus Studio o usa el modo manual.";
   if(info?.unsafe?.length)$("wordEngineInfo").textContent+=" Conversión local bloqueada por "+info.unsafe.join(", ")+". Usa una copia sin vínculos externos u objetos incrustados.";
   $("wordDecision").textContent=!info?"":action==="adapt"?(wide?wide+" tabla(s) anchas: se intentará ajustar las columnas sin reducir el tamaño de letra. Pueden partirse palabras o tablas; revisa el resultado.":"Adaptación a A5 sin reducir la letra. Revisa la paginación.") :action==="keep"?"Se conserva el DOCX A5 original, sin modificarlo. La fuente del conversor puede cambiar la paginación.":action==="scale"?"Reducción proporcional del PDF a A5; DOCX intacto.":wide?wide+" tabla(s) pueden desbordar el A5. Elige reducción proporcional para conservar la composición o adaptación para reajustar columnas.":"Elige una adaptación o reducción explícita.";
   document.dispatchEvent(new Event("studio:options-changed"));

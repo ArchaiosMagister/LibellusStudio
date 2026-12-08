@@ -457,3 +457,43 @@ main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand 
   #workspace[data-layout=focused][data-has-documents=true] #watermarkOptions .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
   #workspace[data-layout=focused][data-has-documents=true] #resizeOptions .fields>label:has(select){grid-column:1/-1}
 }
+
+
+/* Compact contextual controls, without overlays or hidden document operations. */
+#workspace[data-layout=focused] .tool-panel.current-tool[open]>summary{display:none}
+#workspace[data-layout=focused][data-active-tool=number] #offerNumbers{display:none}
+#workspace :is(#ocrCancel,#protectCancel):disabled{display:none}
+#workspace .print-common:not(:has(>.check:not([hidden]))){display:none}
+#workspace #exportSettingsText:empty{display:none}
+#workspace #exportSettings>button{min-height:44px}
+#workspace #outputArea{border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 0;margin-block:8px}
+#workspace #outputArea #saveHeading{font-size:.87rem;font-weight:600}
+#workspace #outputArea #exportHelp>summary{min-height:44px;color:var(--muted);font-size:.84rem}
+#workspace .segments[data-segments="imageDpi"],#workspace .segments[data-segments="convertDpi"]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#workspace .segments[data-segments="compressionMode"]>button{flex-basis:125px}
+#workspace #ocrPanel .ocr-languages{gap:4px 8px;margin:6px 0}
+#workspace #ocrPanel .ocr-languages .check{border-radius:4px;box-shadow:none;padding:5px 7px;min-height:44px}
+#workspace .option-note{background:var(--surface);border-left:0;border-top:1px solid var(--line);padding:6px 0;margin:6px 0;font-size:.82rem}
+#workspace :is(#conversionResult,#ocrResult,#protectResult,#bookmarkInfo,#annotationMessage):empty{display:none}
+#workspace .workspace-inspector .print-common{margin:4px 0}
+#workspace .selection-main>button{min-height:44px}
+#workspace .selection-main .range{min-width:0}
+#workspace .source-select>label{min-width:0;max-width:100%}
+#wordWorkspace #wordFileLabel{max-width:100%;overflow-wrap:anywhere;text-align:center}
+#wordWorkspace[data-has-document=false] .word-inspector>.fields{display:none}
+#wordWorkspace[data-has-document=false] #wordCompare:disabled,#wordWorkspace[data-has-document=false] #wordConvert:disabled{display:none}
+#wordWorkspace .word-actions>p.muted{font-size:.82rem}
+#wordWorkspace .word-output .action-row>button,#wordWorkspace .word-actions .action-row>button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+#statusBar{display:flex;align-items:center;gap:8px;border-block:1px solid var(--line);padding:3px 0;margin:0 0 8px;background:var(--surface);min-width:0}
+#statusBar>#status{flex:1;min-width:0;overflow-wrap:anywhere;font-size:.85rem;line-height:1.4;margin:0;padding:6px 4px;border:0;border-radius:0;background:transparent}
+#statusBar>#dismissStatus{flex:0 0 44px;width:44px;min-height:44px;padding:0;border:0;background:transparent;font-size:1.3rem;line-height:1}
+#statusBar>#dismissStatus:focus-visible{outline-offset:0}
+@media(min-width:700px){
+  #workspace .segments[data-segments="imageDpi"],#workspace .segments[data-segments="convertDpi"]{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media(max-width:600px){
+  #workspace #pageSelectionPanel .commands .toolbar button{font-size:.82rem;padding:6px 8px}
+  #workspace .selection-main>button{flex:1 1 auto}
+  #workspace #outputArea #exportHelp>summary{min-height:44px}
+  #wordWorkspace input:not([type=file]),#wordWorkspace select{font-size:16px}
+}

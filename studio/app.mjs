@@ -44,9 +44,9 @@ const segmentLabels={
     "Selección"
   ],
   "splitMode": [
-    "Cantidad",
+    "N.º de páginas",
     "Intervalos",
-    "Pares / impares"
+    "Pares e impares"
   ],
   "printMode": [
     "Folleto",
@@ -137,6 +137,34 @@ const segmentLabels={
     "Automática",
     "Bloque",
     "Disperso"
+  ],
+  "imageDpi": [
+    "72",
+    "96",
+    "120",
+    "150",
+    "200",
+    "300"
+  ],
+  "convertDpi": [
+    "72",
+    "96",
+    "120",
+    "150",
+    "200",
+    "300"
+  ],
+  "editKind": [
+    "Recortar",
+    "Redimensionar",
+    "Marca de agua"
+  ],
+  "convertKind": [
+    "PDF a imágenes",
+    "Comprimir",
+    "Grises",
+    "Extraer TXT",
+    "Extraer imágenes"
   ]
 };
 const segmentGroups=[];
@@ -226,7 +254,18 @@ function applyAppearance(){
   try{localStorage.setItem(KEY,JSON.stringify(appearance));}catch{}
 }
 const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
-const status=s=>$("status").textContent=s;
+let statusTimer=null;
+// Only explicitly classified, nonessential confirmations expire. Errors and
+// warnings remain until dismissed or replaced; a stale timer cannot clear them.
+function status(message,kind="notice"){
+  clearTimeout(statusTimer);statusTimer=null;
+  const bar=$("statusBar"),text=$("status");
+  bar.hidden=!message;bar.dataset.kind=kind;
+  $("dismissStatus").hidden=kind==="progress"||!message;
+  text.textContent=message;
+  if(message&&kind==="success")statusTimer=setTimeout(()=>status(""),5000);
+}
+$("dismissStatus").onclick=()=>status("");
 const renderer=()=>rendererPromise||(rendererPromise=import("./renderer.mjs").catch(e=>{rendererPromise=null;throw e;}));
 let conversionPromise;
 const conversion=()=>conversionPromise||(conversionPromise=import("./conversion.mjs").catch(e=>{conversionPromise=null;throw e;}));
@@ -376,7 +415,7 @@ async function previewEdit(){
     const beforeDoc=await composed([p]),afterDoc=await composed([after]);
     const before=await renderPreviewDoc(beforeDoc),result=await renderPreviewDoc(afterDoc);
     clearVisual("editBefore");clearVisual("editAfter");$("editBefore").append(before);$("editAfter").append(result);
-    editPreviewPage={id:p.id,dims:dimensions(p),operation:JSON.stringify(op)};$("editAfterState").textContent="Resultado PDF · primera página del ámbito";$("editVisual").hidden=false;updateCropRect();status("Vista previa del resultado, primera página.");
+    editPreviewPage={id:p.id,dims:dimensions(p),operation:JSON.stringify(op)};$("editAfterState").textContent="Resultado PDF · primera página del ámbito";$("editVisual").hidden=false;updateCropRect();status("Vista previa del resultado, primera página.","success");
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
 async function applyEdit(){
@@ -388,10 +427,10 @@ async function applyEdit(){
     // Bounded batches avoid constructing a second full workspace in memory.
     for(let i=0;i<targets.length;i+=WINDOW){
       const batch=targets.slice(i,i+WINDOW).map(p=>({...p,ops:[...(p.ops||[]),mapping.get(p.id)]}));
-      status("Validando edición: "+Math.min(i+WINDOW,targets.length)+"/"+targets.length+" páginas…");
+      status("Validando edición: "+Math.min(i+WINDOW,targets.length)+"/"+targets.length+" páginas…","progress");
       await (await composed(batch)).save();
     }
-    afterChange(model.applyEdits(entries));status("Edición aplicada a "+entries.length+" páginas. Puedes deshacerla.");
+    afterChange(model.applyEdits(entries));status("Edición aplicada a "+entries.length+" páginas. Puedes deshacerla.","success");
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
 async function previewNumber(){
@@ -399,7 +438,7 @@ async function previewNumber(){
   try{
     const p=model.pages[$("skipCover").checked&&model.pages.length>1?1:0];
     const c=await renderPreviewDoc(await composed([p],true));
-    clearVisual("numberVisual");$("numberVisual").append(c);$("numberVisual").hidden=false;status("Vista previa de la numeración.");
+    clearVisual("numberVisual");$("numberVisual").append(c);$("numberVisual").hidden=false;status("Vista previa de la numeración.","success");
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
 function printOptions(){
@@ -427,7 +466,7 @@ function refreshPrinting(){
   for(const id of ["backRow","printManualRow","printSeparateRow","printCreepRow","proofCountRow","printProof"])$(id).hidden=!combined&&!book;
   $("printReverseRow").hidden=!combined&&(!book||!$("printManual").checked);
   const p=printState?.plan;
-  $("bookletInfo").textContent=p?p.items.length+" páginas lógicas · "+p.sides.length+" caras"+(p.folded?" · "+p.folded.sheets+" hojas · "+p.folded.padding+" blancos · orden verificado":"")+" · página final "+(p.w/p.sides[0].slots.length/MM).toFixed(1)+" × "+(p.h/MM).toFixed(1)+" mm.":n?n+" páginas organizadas · la vista previa calcula las caras y verifica el orden de imposición.":"Añade páginas para preparar la impresión.";
+  $("bookletInfo").textContent=p?p.items.length+" páginas lógicas · "+p.sides.length+" caras"+(p.folded?" · "+p.folded.sheets+" hojas · "+p.folded.padding+" blancos · orden verificado":"")+" · página final "+(p.w/p.sides[0].slots.length/MM).toFixed(1)+" × "+(p.h/MM).toFixed(1)+" mm.":n?n+" páginas · la vista previa verifica la imposición.":"Añade páginas para preparar la impresión.";
   refreshPrintNav();refreshProfiles();
 }
 function setPrintExpanded(on){
@@ -488,7 +527,7 @@ async function previewPrint(){
   try{
     const {opts,assembled}=await printInput(),plan=makePlan([assembled],opts),reading=[];
     for(const group of plan.folded?.groups||[])for(const [index,spread] of group.spreads.entries())reading.push({group,index,spread});
-    printState={plan,opts,reading,view:"print",index:0,zoom:1};status("Imposición calculada. Comprueba las caras o la lectura.");
+    printState={plan,opts,reading,view:"print",index:0,zoom:1};status("Imposición calculada. Comprueba las caras o la lectura.","success");
   }catch(e){clearPrintPreview();status(e.message);}
   finally{setBusy(false);}
   if(printState)await paintPrint();
@@ -516,7 +555,7 @@ async function scanBlankPages(){
   try{
     await renderQueue.catch(()=>{});const r=await renderer();
     for(const [i,p] of model.pages.entries()){
-      status("Comprobando blancos "+(i+1)+"/"+model.pages.length+"…");
+      status("Comprobando blancos "+(i+1)+"/"+model.pages.length+"…","progress");
       if(p.source===null&&!p.ops?.some(o=>o.type==="watermark"||o.type==="annotation")){found.push(p.id);continue;}
       let canvas;
       try{
@@ -539,7 +578,7 @@ async function specialPrint(kind){
     if(kind==="calibration"){const manual=$("printMode").value==="booklet"&&$("printManual").checked;files=await calibration(window.PDFLib,{paper:$("paper").value,cut:50,rtl:$("printRTL").checked,manual,reverseBacks:manual&&$("printReverse").checked});}
     else{const {opts,assembled}=await printInput();files=await generateProof(window.PDFLib,[assembled],opts,Number($("proofCount").value));}
     for(const f of files)download(f.bytes,"Libellus_"+(kind==="calibration"?"calibracion_":"")+f.suffix+".pdf");
-    status("PDF de "+(kind==="calibration"?"calibración":"prueba parcial")+" preparado.");
+    status("PDF de "+(kind==="calibration"?"calibración":"prueba parcial")+" preparado.","success");
   }catch(e){status(e.message);}finally{setBusy(false);}
 }
 function scopedPages(){return $("interleaveScope").value==="selection"?model.chosen():model.pages;}
@@ -611,11 +650,11 @@ function refreshConversion(){
   for(const e of $("conversionPanel").querySelectorAll("input,select"))e.disabled=busy;
   $("convertRun").disabled=busy||!n;
   const descriptions={
-    images:"Una imagen por página. Se agrupan en ZIP si hay varias. La resolución se limita si el dispositivo necesita un lienzo demasiado grande.",
-    compress:mode==="vector"?"Recomprime únicamente JPEG RGB compatibles, sin cambiar dimensiones, fuentes ni vectores. Puede no reducir el peso.":"Crea páginas de imagen; el texto deja de ser seleccionable y se pierden enlaces y estructura. Puede no reducir el peso.",
-    gray:"PDF de imágenes en gris. El texto deja de ser seleccionable. Conserva el tamaño físico de cada página.",
-    text:"Extrae texto existente en orden de lectura aproximado. No reconoce texto escaneado ni garantiza reconstruir columnas.",
-    embedded:"Extrae imágenes raster decodificadas en PNG, no archivos originales ni gráficos vectoriales. Algunas máscaras o imágenes complejas se omiten; pueden aparecer zonas fuera del recorte."
+    images:"Una imagen por página; ZIP si hay varias. Resolución limitada según memoria.",
+    compress:mode==="vector"?"Recomprime JPEG RGB compatibles; conserva dimensiones, fuentes y vectores. Puede no reducir el peso.":"Rasteriza: pierde texto seleccionable, enlaces y estructura. Puede no reducir el peso.",
+    gray:"PDF rasterizado en gris: pierde texto seleccionable, conserva el tamaño.",
+    text:"Orden de lectura aproximado, sin reconstrucción garantizada de columnas. Para escaneos, usa OCR.",
+    embedded:"PNG raster, no originales ni vectores. Puede omitir máscaras o imágenes complejas y mostrar zonas fuera del recorte."
   };
   $("conversionInfo").textContent=n+" página"+(n===1?"":"s")+" · "+descriptions[kind];
   $("convertRun").textContent={images:"Exportar imágenes",compress:"Comprimir PDF",gray:"Convertir a grises",text:"Extraer TXT",embedded:"Extraer imágenes"}[kind];
@@ -634,7 +673,7 @@ async function convertDocument(){
   if((kind==="gray"||kind==="compress"&&mode==="raster")&&!rasterWarning())return;
   if(!approveNumbering())return;
   setBusy(true);clearDownloads();if($("convertScope").value==="selection")resultSelection=selectionKey();
-  const result=$("conversionResult"),progress=(i,n)=>{const s="Procesando "+i+"/"+n+"…";status(s);result.textContent=s;};
+  const result=$("conversionResult"),progress=(i,n)=>{const s="Procesando "+i+"/"+n+"…";status(s,"progress");result.textContent=s;};
   try{
     const c=await conversion(),doc=await composed(pages,$("numberPages").checked),bytes=await doc.save();
     if(kind==="images"){
@@ -659,7 +698,7 @@ async function convertDocument(){
       if(kind==="compress"&&output.length>=bytes.length){download(bytes,"Libellus_sin_rasterizar.pdf");result.textContent="La rasterización no reduce el peso ("+sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+"). Se conserva el PDF organizado sin rasterizar.";}
       else{download(output,kind==="gray"?"Libellus_grises.pdf":"Libellus_comprimido.pdf");result.textContent=sizeLabel(bytes.length)+" → "+sizeLabel(output.length)+" · PDF rasterizado"+(limited?" · resolución limitada en "+limited+" páginas":"")+". El texto ya no es seleccionable.";}
     }
-    status("Conversión terminada.");
+    status("Conversión terminada.","success");
   }catch(e){result.textContent="No se pudo completar: "+e.message;status(result.textContent);}
   finally{setBusy(false);}
 }
@@ -769,7 +808,7 @@ async function runProtection(){
     const {protectPDF}=await import("./security.mjs"),output=await protectPDF(bytes,password,password,signal);
     if(signal.aborted)throw Error("Cifrado cancelado.");
     download(output,"Libellus_protegido.pdf");result.textContent="PDF cifrado AES-256 verificado. La contraseña no se guarda.";
-    status("PDF protegido preparado.");
+    status("PDF protegido preparado.","success");
   }catch(e){result.textContent=e.message;status(e.message);}
   finally{if(bytes)bytes.fill(0);password="";clearPasswords();protectController=null;setBusy(false);}
 }
@@ -881,7 +920,7 @@ async function add(files){
   const maxFile=100*1024*1024,maxTotal=200*1024*1024;
   try{
     for(const [i,file] of files.entries()){
-      status("Importando "+(i+1)+"/"+files.length+"…");
+      status("Importando "+(i+1)+"/"+files.length+"…","progress");
       try{
         if(file.size>maxFile)throw Error("El archivo supera 100 MiB.");
         if(sources.size>=100)throw Error("Máximo 100 documentos de origen por sesión.");
@@ -905,7 +944,7 @@ async function add(files){
       }catch(e){errors.push(file.name+": "+e.message);}
     }
     if(added.length)afterChange(model.insert(added,$("insertAfter").checked),true);
-    status((added.length?added.length+" documentos o imágenes añadidos. ":"")+(limited?limited+" imágenes reducidas para limitar memoria. ":"")+errors.join(" · "));
+    status((added.length?added.length+" documentos o imágenes añadidos. ":"")+(limited?limited+" imágenes reducidas para limitar memoria. ":"")+errors.join(" · "),errors.length||limited?"notice":"success");
   }finally{setBusy(false);}
   if(added.length&&$("annotationPanel").open&&!$("workspace").hidden&&!$("annotationPanel").classList.contains("inactive-tool"))void annotationEditor?.openSelected();
 }
@@ -913,14 +952,14 @@ async function reset(){
   if(busy)return;if((sources.size||model.pages.length||model.past.length||model.future.length)&&!confirm("¿Cerrar todos los documentos y descartar el historial?"))return;
   setBusy(true);++renderEpoch;++auditEpoch;invalidateVisuals();disposeCards();await Promise.all([renderQueue.catch(()=>{}),auditQueue.catch(()=>{}),cleanupQueue.catch(()=>{})]);
   for(const s of sources.values())if(s.render){try{await (await s.render).destroy();}catch{}}
-  annotationEditor?.reset();annotationImages=new Map();sources=new Map();model=new Workspace();offset=0;audit=null;bookmarkId=null;bookmarkLoaded=null;resetMetadata();clearPasswords();$("ocrResult").textContent="";$("ocrProgress").hidden=true;$("numberPages").checked=false;$("frontCount").value="";$("splitIntervals").value="";clearDownloads();status("Espacio de trabajo vacío.");setBusy(false);paintPages();
+  annotationEditor?.reset();annotationImages=new Map();sources=new Map();model=new Workspace();offset=0;audit=null;bookmarkId=null;bookmarkLoaded=null;resetMetadata();clearPasswords();$("ocrResult").textContent="";$("ocrProgress").hidden=true;$("numberPages").checked=false;$("frontCount").value="";$("splitIntervals").value="";clearDownloads();status("Espacio de trabajo vacío.","success");setBusy(false);paintPages();
 }
 function edit(fn,focus=false){if(busy)return;try{afterChange(fn(),focus);}catch(e){status(e.message);}}
 const TOOLS=Object.freeze({
   organize:{title:"Organizar y unir PDF",hint:"",pages:true,organizer:true},
   extract:{title:"Extraer páginas",hint:"",pages:true},
   split:{title:"Dividir PDF",hint:"",panel:"splitPanel",direct:true},
-  interleave:{title:"Intercalar escaneos",hint:"Añade primero los anversos y después los reversos.",panel:"interleavePanel",pages:true},
+  interleave:{title:"Intercalar escaneos",hint:"",panel:"interleavePanel",pages:true},
   booklet:{title:"Imposición e impresión",hint:"",panel:"bookletPanel",direct:true},
   crop:{title:"Recortar márgenes",hint:"",panel:"editPanel",edit:"crop"},
   resize:{title:"Redimensionar páginas",hint:"",panel:"editPanel",edit:"resize"},
@@ -934,8 +973,8 @@ const TOOLS=Object.freeze({
   imagepdf:{title:"Imágenes a PDF",hint:"Elige el papel antes de añadir imágenes.",pages:true,organizer:true},
   pdfimages:{title:"PDF a imágenes",hint:"",panel:"conversionPanel",kind:"images",direct:true},
   compress:{title:"Comprimir PDF",hint:"",panel:"conversionPanel",kind:"compress",direct:true},
-  grayscale:{title:"Escala de grises",hint:"Convierte las páginas en imágenes en gris.",panel:"conversionPanel",kind:"gray",direct:true},
-  extracttext:{title:"Extraer texto",hint:"Para escaneos, usa OCR local.",panel:"conversionPanel",kind:"text",direct:true},
+  grayscale:{title:"Escala de grises",hint:"",panel:"conversionPanel",kind:"gray",direct:true},
+  extracttext:{title:"Extraer texto",hint:"",panel:"conversionPanel",kind:"text",direct:true},
   extractimages:{title:"Extraer imágenes",hint:"",panel:"conversionPanel",kind:"embedded",direct:true}
 });
 let activeTool="organize",combined=false;
@@ -982,16 +1021,16 @@ function syncWorkspaceLayout(resetPanels=false){
   $("exportSettings").hidden=!model.pages.length||(!numberApplies&&!metaApplies);
   $("goNumber").hidden=!numberApplies||activeTool==="number";$("goMetadata").hidden=!metaApplies||activeTool==="metadata";
   $("goNumber").disabled=$("goMetadata").disabled=busy;
-  const settings=[];if(numberApplies)settings.push(number?"Numeración activada":"Sin numeración añadida");if(metaApplies)settings.push(meta?($("metaMode").value==="strip"?"Metadatos: eliminar":"Metadatos: personalizados"):"Metadatos: predeterminados");
+  const settings=[];if(number)settings.push("Numeración activada");if(meta)settings.push($("metaMode").value==="strip"?"Metadatos: eliminar":"Metadatos: personalizados");
   $("exportSettingsText").textContent=settings.join(" · ");
   $("resultPlaceholder").hidden=!!$("downloads").children.length;
   $("openWorkspaceNote").hidden=!model.pages.length;
-  $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Al cambiar de herramienta se conservan las ediciones; las descargas pendientes se sustituyen.";
+  $("openWorkspaceNote").textContent=model.pages.length+" páginas abiertas. Se conservan las ediciones; las descargas cambian con la herramienta.";
 }
 let wordModule=null,wordOpening=0;
 async function openWord(){
   const token=++wordOpening;
-  $("home").hidden=true;$("workspace").hidden=true;$("wordWorkspace").hidden=false;$("homeButton").hidden=false;window.scrollTo(0,0);
+  status("");$("home").hidden=true;$("workspace").hidden=true;$("wordWorkspace").hidden=false;$("homeButton").hidden=false;window.scrollTo(0,0);
   try{
     if(!wordModule){const m=await import("./word-ui.mjs");if(token!==wordOpening)return;wordModule=m;m.initWord({activate:()=>{if(busy||model.pages.length||sources.size||model.past.length||model.future.length)throw Error("Cierra los documentos PDF antes de activar el motor Word.");if(!navigator.serviceWorker?.controller)throw Error("La PWA aún no está controlada por su service worker.");const url=new URL(location.href);url.searchParams.set("word","1");allowUnload=true;location.replace(url);}});}
     else void wordModule.refreshWordRuntime();
@@ -1018,22 +1057,22 @@ async function exportFiles(kind){
     if(kind==="split"){
       const {parts,omitted,names}=splitSettings(pages);if(parts.length>100)throw Error("Máximo 100 archivos por operación. Aumenta el tamaño de cada parte.");
       if(omitted&&!confirm("Los intervalos excluyen "+omitted+(omitted===1?" página":" páginas")+" del documento. ¿Exportar solo los intervalos indicados?")){status("División cancelada.");return;}
-      for(const [i,part] of parts.entries()){status("Preparando "+(i+1)+"/"+parts.length+"…");const doc=await composed(part,$("numberPages").checked);download(await metadataForExport(doc).save(),names[i]);}
+      for(const [i,part] of parts.entries()){status("Preparando "+(i+1)+"/"+parts.length+"…","progress");const doc=await composed(part,$("numberPages").checked);download(await metadataForExport(doc).save(),names[i]);}
     }else{
       if(kind==="booklet"){
         const {opts,assembled}=await printInput();
         for(const f of await generate(window.PDFLib,[assembled],opts))download(f.bytes,"Libellus_"+f.suffix+".pdf");
       }else{const doc=await composed(pages,$("numberPages").checked);download(await metadataForExport(doc).save(),kind==="selected"?"Libellus_seleccion.pdf":"Libellus_organizado.pdf");}
     }
-    status("PDF preparados.");
+    status("PDF preparados.","success");
   }catch(e){status((urls.length?"Exportación parcial: ":"No se pudo exportar: ")+e.message);}finally{setBusy(false);}
 }
 for(const button of document.querySelectorAll("[data-tool]"))button.onclick=()=>openTool(button.dataset.tool);
-$("homeButton").onclick=()=>{if(busy)return;++wordOpening;wordModule?.closeWord();$("wordWorkspace").hidden=true;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
+$("homeButton").onclick=()=>{if(busy)return;status("");++wordOpening;wordModule?.closeWord();$("wordWorkspace").hidden=true;clearPasswords();annotationEditor?.exitExpanded();setPrintExpanded(false);$("workspace").hidden=true;$("home").hidden=false;$("homeButton").hidden=true;};
 $("layoutToggle").onclick=()=>{if(busy)return;annotationEditor?.exitExpanded();setPrintExpanded(false);combined=!combined;if(!combined){const t=TOOLS[activeTool];if(t.edit)$("editKind").value=t.edit;if(t.kind)$("convertKind").value=t.kind;clearPasswords();invalidateVisuals();}syncWorkspaceLayout(true);refresh();};
 $("goOrganizer").onclick=()=>openTool("organize");
 $("goNumber").onclick=()=>openTool("number");$("goMetadata").onclick=()=>openTool("metadata");
-for(const id of Object.values(scopedControls))$(id).addEventListener("change",()=>{if($(id).value==="selection")$("pageSelectionPanel").open=true;});
+for(const id of Object.values(scopedControls))$(id).addEventListener("change",()=>{if($(id).value==="selection")$("pageSelectionPanel").open=true;else if(!combined&&!TOOLS[activeTool].pages&&scopedControls[TOOLS[activeTool].panel]===id)$("pageSelectionPanel").open=false;});
 $("search").oninput=()=>{const q=$("search").value.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").trim();let count=0;for(const b of document.querySelectorAll("[data-tool]")){b.hidden=!b.dataset.search.includes(q);if(b.dataset.tool==="protect"&&!qpdfAvailable)b.hidden=true;if(!b.hidden)count++;}$("noTools").hidden=!!count;};
 $("files").onchange=e=>{const files=Array.from(e.target.files);e.target.value="";void add(files);};$("drop").ondragover=e=>e.preventDefault();$("drop").ondrop=e=>{e.preventDefault();void add(Array.from(e.dataTransfer.files));};
 $("reset").onclick=()=>void reset();
@@ -1047,7 +1086,7 @@ $("halfTurn").onclick=()=>edit(()=>model.rotate(180));
 $("interleaveScope").onchange=()=>{$("frontCount").value="";refreshInterleave();};
 $("frontCount").oninput=()=>refreshInterleave();
 for(const id of ["reverseBacks","rotateBacks"])$(id).onchange=()=>refreshInterleave();
-$("applyInterleave").onclick=()=>{if(busy)return;try{const {frontCount,options}=interleaveSettings(),changed=model.interleave(frontCount,options);afterChange(changed,true);status(changed?"Intercalado aplicado. Comprueba el orden de las miniaturas; puedes deshacerlo.":"Las páginas ya están en ese orden.");}catch(e){status(e.message);}};
+$("applyInterleave").onclick=()=>{if(busy)return;try{const {frontCount,options}=interleaveSettings(),changed=model.interleave(frontCount,options);afterChange(changed,true);status(changed?"Intercalado aplicado. Comprueba las miniaturas; puedes deshacerlo.":"Las páginas ya están en ese orden.","success");}catch(e){status(e.message);}};
 $("selectRange").onclick=()=>{try{model.select(selection($("range").value,model.pages.length).map(i=>model.pages[i].id));refresh();}catch(e){status(e.message);}};
 $("undo").onclick=()=>edit(()=>model.undo(),true);$("redo").onclick=()=>edit(()=>model.redo(),true);
 $("left").onclick=()=>edit(()=>model.rotate(-90));$("right").onclick=()=>edit(()=>model.rotate(90));$("duplicate").onclick=()=>edit(()=>model.duplicate(),true);$("delete").onclick=()=>edit(()=>model.remove());$("reverse").onclick=()=>edit(()=>model.reverse(),true);
@@ -1099,10 +1138,10 @@ $("localFont").onchange=async e=>{
   try{if(file.size>20*1024*1024)throw Error("Fuente demasiado grande.");
     const bytes=new Uint8Array(await file.arrayBuffer()),info=inspectFont(bytes,window.fontkit,true);
     const entry={bytes,name:info.name};let saved=false;try{await storeFont(entry);saved=true;}catch{}
-    localFont={...entry,saved};clearDownloads();clearVisual("numberVisual");$("numberVisual").hidden=true;clearPrintPreview();status(saved?"Fuente guardada en este dispositivo.":"Fuente disponible solo durante esta sesión.");
+    localFont={...entry,saved};clearDownloads();clearVisual("numberVisual");$("numberVisual").hidden=true;clearPrintPreview();status(saved?"Fuente guardada en este dispositivo.":"Fuente disponible solo durante esta sesión.",saved?"success":"notice");
   }catch(e){status(e.message);}finally{setBusy(false);}
 };
-$("forgetFont").onclick=async()=>{if(busy)return;if(usesLocalAnnotationFont()){status("La fuente se usa en anotaciones o en su historial. Cierra los documentos antes de eliminarla.");return;}setBusy(true);try{await storeFont(null);localFont=null;clearDownloads();clearVisual("numberVisual");$("numberVisual").hidden=true;clearPrintPreview();status("Fuente eliminada.");}catch(e){status(e.message);}finally{setBusy(false);}};
+$("forgetFont").onclick=async()=>{if(busy)return;if(usesLocalAnnotationFont()){status("La fuente se usa en anotaciones o en su historial. Cierra los documentos antes de eliminarla.");return;}setBusy(true);try{await storeFont(null);localFont=null;clearDownloads();clearVisual("numberVisual");$("numberVisual").hidden=true;clearPrintPreview();status("Fuente eliminada.","success");}catch(e){status(e.message);}finally{setBusy(false);}};
 $("printPreview").onclick=()=>void previewPrint();$("printProof").onclick=()=>void specialPrint("proof");$("calibrate").onclick=()=>void specialPrint("calibration");
 $("printView").onchange=()=>{if(!busy&&printState){printState.view=$("printView").value;printState.index=0;void paintPrint();}};
 $("printPrev").onclick=()=>navigatePrint(printState.index-1);$("printNext").onclick=()=>navigatePrint(printState.index+1);$("printJump").onchange=()=>navigatePrint(Math.floor(Number($("printJump").value)||1)-1);
@@ -1119,16 +1158,16 @@ $("profileSave").onclick=()=>{
     for(const id of ["margin","gutter","printCreep"])num(id);
     const old=profiles.find(p=>p.name===name);if(old&&!confirm("¿Sustituir el perfil "+name+"?"))return;
     if(!old&&profiles.length>=40)throw Error("Máximo 40 perfiles.");
-    saveProfiles([...profiles.filter(p=>p.name!==name),{name,values:Object.fromEntries(PROFILE_FIELDS.map(id=>[id,profileValue(id)]))}],name);status("Perfil guardado.");
+    saveProfiles([...profiles.filter(p=>p.name!==name),{name,values:Object.fromEntries(PROFILE_FIELDS.map(id=>[id,profileValue(id)]))}],name);status("Perfil guardado.","success");
   }catch(e){status(e.message);}
 };
 $("profileApply").onclick=()=>{
   if(busy)return;const profile=profiles.find(p=>p.name===$("printProfile").value);if(!profile)return;
   const before=Object.fromEntries(PROFILE_FIELDS.map(id=>[id,profileValue(id)])),set=values=>{for(const id of PROFILE_FIELDS)if(id in values){const e=$(id);if(e.type==="checkbox")e.checked=values[id]===true;else e.value=String(values[id]);}};
-  try{set(profile.values);for(const id of ["margin","gutter","printCreep"])num(id);if(!$("paper").value)throw Error("Formato de perfil no válido.");clearDownloads();clearPrintPreview();refresh();status("Perfil aplicado: "+profile.name);}
+  try{set(profile.values);for(const id of ["margin","gutter","printCreep"])num(id);if(!$("paper").value)throw Error("Formato de perfil no válido.");clearDownloads();clearPrintPreview();refresh();status("Perfil aplicado: "+profile.name,"success");}
   catch(e){set(before);refresh();status(e.message);}
 };
-$("profileDelete").onclick=()=>{if(busy)return;const name=$("printProfile").value;if(name&&confirm("¿Eliminar el perfil "+name+"?"))try{saveProfiles(profiles.filter(p=>p.name!==name));$("profileName").value="";status("Perfil eliminado.");}catch(e){status(e.message);}};
+$("profileDelete").onclick=()=>{if(busy)return;const name=$("printProfile").value;if(name&&confirm("¿Eliminar el perfil "+name+"?"))try{saveProfiles(profiles.filter(p=>p.name!==name));$("profileName").value="";status("Perfil eliminado.","success");}catch(e){status(e.message);}};
 $("theme").onclick=()=>{appearance.theme=appearance.theme==="dark"?"light":"dark";applyAppearance();};$("accent").onchange=()=>{Object.assign(appearance,normalizeAccent($("accent").value,appearance.custom));applyAppearance();};$("customAccent").oninput=()=>{Object.assign(appearance,normalizeAccent("custom",$("customAccent").value));applyAppearance();};
 document.addEventListener("keydown",e=>{if(busy||$("workspace").hidden||["INPUT","SELECT","TEXTAREA"].includes(e.target?.tagName)||!(e.ctrlKey||e.metaKey))return;if(e.key.toLowerCase()==="z"){e.preventDefault();edit(()=>e.shiftKey?model.redo():model.undo(),true);}});
 window.addEventListener("beforeunload",e=>{if(!allowUnload&&(model.pages.length||sources.size||wordModule?.hasWordDocument()||wordModule?.isWordBusy())){e.preventDefault();e.returnValue="";}});
@@ -1170,7 +1209,7 @@ void storageState();
 if("serviceWorker"in navigator){
   let reg,reload=false,reloadTimer=null,updated=false,controlled=!!navigator.serviceWorker.controller;
   void checkOffline();
-  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reload){clearTimeout(reloadTimer);allowUnload=true;location.reload();return;}if(!controlled){controlled=true;void checkOffline();return;}void checkOffline();updated=true;$("update").textContent="Recargar";status("Nueva versión disponible.");});
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reload){clearTimeout(reloadTimer);allowUnload=true;location.reload();return;}if(!controlled){controlled=true;void checkOffline();return;}void checkOffline();updated=true;$("update").textContent="Recargar";status("Nueva versión disponible.","success");});
   navigator.serviceWorker.register("./sw.js",{scope:"./",updateViaCache:"none"}).then(r=>{reg=r;void checkOffline();}).catch(()=>{$("offlineStatus").textContent="No se pudo guardar la PWA sin conexión.";status("No se pudo activar el modo offline.");});
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkOffline();});
   $("update").onclick=async()=>{
@@ -1198,7 +1237,7 @@ if("serviceWorker"in navigator){
           reloadTimer=setTimeout(()=>{reload=false;setBusy(false);status("No se pudo completar la actualización. Vuelve a pulsar Actualizar.");},30000);
           try{waiting.postMessage("SKIP_WAITING");}catch(e){clearTimeout(reloadTimer);reload=false;setBusy(false);throw e;}
         }
-      }else status("No hay una actualización lista.");
+      }else status("No hay una actualización lista.","success");
     }catch(e){status(e.message);}
     finally{updateInFlight=false;$("update").disabled=busy||reload;}
   };

@@ -37,3 +37,13 @@ Pendiente: distribución documento-ajustes por herramienta y anchura, simplifica
 - Inspección estática: mismos IDs y misma secuencia de controles nativos, equilibrio de contenedores HTML y CSS, selectores de prueba actualizados. La ejecución integral de navegador todavía está pendiente.
 
 - Refinamiento: prioridad CSS de los resultados Word y de los campos de medidas; ancho útil máximo de 1440 px. Añadidas comprobaciones Word a 1024 y 390 px. Compilación sintáctica aislada de los tres módulos JS modificados y prueba simulada de los 25 grupos (selección, eventos, teclado, bloqueo y restauración); esto no sustituye la prueba Chromium/WebKit integral.
+
+
+## Tercera intervención
+- Etiquetas y ayuda condensadas, sin suprimir advertencias de seguridad, compatibilidad, rasterización, OCR o revisión de Word.
+- Cuatro grupos de selección adicionales: resolución de imágenes, resolución de conversión y operaciones del modo combinado. Total: 29.
+- Contraportada y marcas de pliegue a mano; opciones dependientes de operación intactas. Reducir numeración redundante, botones de cancelación inactivos y resúmenes de exportación sin ajustes.
+- Cambiar de selección a todas las páginas contrae las miniaturas en las herramientas que no requieren selección. Se pueden volver a abrir.
+- Word identifica el archivo cargado y esconde los controles de adaptación hasta que exista un documento. La recuperación manual y las fuentes siguen accesibles.
+- Avisos en flujo normal, sin superposición: confirmaciones no esenciales desaparecen a los 5 s; errores/advertencias se mantienen hasta cerrar o reemplazar. La disponibilidad de actualización sigue indicada por el botón Recargar.
+- Pruebas de navegador adaptadas a los nuevos controles, comprobación del estado de selección y de los avisos; sintaxis JS y máquina de estados de avisos verificadas de forma aislada. No se ha ejecutado aún la suite real.
