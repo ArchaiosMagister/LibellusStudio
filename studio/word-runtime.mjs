@@ -51,6 +51,7 @@ export async function importWordPackage(file,signal,progress){
 // Distinguish an engine startup deadlock from a DOCX conversion failure.
 const initTimeout=message=>Object.assign(Error(message),{code:"WORD_INIT_TIMEOUT"});
 const cancelled=()=>Object.assign(Error("Operación cancelada."),{code:"WORD_CANCELLED"});
+const convertTimeout=()=>Object.assign(Error("La conversión de Word excedió el límite de tiempo."),{code:"WORD_CONVERT_TIMEOUT"});
 const DEFAULT_TIMES=Object.freeze({load:20000,init:180000,filesystem:60000,convert:180000,drain:6000,retryDelay:500});
 
 export function createWordWorker(fonts=[],onProgress=()=>{},options={}){
@@ -94,7 +95,7 @@ export function createWordWorker(fonts=[],onProgress=()=>{},options={}){
   function request(type,data,ms,transfer=[],operation=type){
     if(closed)return Promise.reject(Error("El motor Word está cerrado."));
     return new Promise((resolve,reject)=>{
-      const id=++serial,timer=setTimeout(()=>close(operation==="init"?initTimeout("El motor Word no ha terminado de arrancar."):Error(operation==="drain"?"El motor no ha confirmado el fin de las operaciones.":"La conversión de Word excedió el límite de tiempo.")),ms);
+      const id=++serial,timer=setTimeout(()=>close(operation==="init"?initTimeout("El motor Word no ha terminado de arrancar."):(operation==="drain"?Error("El motor no ha confirmado el fin de las operaciones."):convertTimeout())),ms);
       pending.set(id,{type:operation,resolve,reject,timer,stall:null});
       try{worker.postMessage({type,id,...data},transfer);}catch(e){close(e);}
     });
@@ -108,7 +109,7 @@ export function createWordWorker(fonts=[],onProgress=()=>{},options={}){
     },
     async convert(bytes){
       if(!initialized||disposing)throw Error("El motor Word no está listo.");
-      // Copy before transfer, so retries of startup cannot modify the DOCX.
+      // Keep the source intact: a timed-out conversion may use a fresh worker.
       const copy=bytes.slice(),result=await request("convert",{inputData:copy,inputExt:"docx",outputFormat:"pdf",filterOptions:""},times.convert,[copy.buffer]);
       const pdf=result instanceof Uint8Array?result:new Uint8Array(result);
       if(pdf.length<5||String.fromCharCode(...pdf.subarray(0,5))!=="%PDF-")throw Error("El conversor no devolvió un PDF válido.");
@@ -147,43 +148,64 @@ function retryPause(ms,signal){
   });
 }
 
-// At most one restart, and ONLY before a DOCX is transferred. A document
-// error, failed export, invalid PDF or cancellation is never silently retried.
+// One recovery budget per session, including comparison sessions. A native
+// export timeout may be transient even after initialization has completed.
+// Terminate the old worker BEFORE opening another; retry only the unfinished
+// conversion with the original bytes. Never replay the work callback, retry
+// document errors, invalid PDFs or cancellation, or call upstream destroy.
 export async function withWordWorker(work,{fonts=[],signal,onProgress=()=>{},onState=()=>{},workerOptions={}}={}){
-  for(let attempt=1;attempt<=2;attempt++){
-    checkAbort(signal);
-    onState({stage:"init",attempt});
-    const converter=createWordWorker(fonts,onProgress,workerOptions),abort=()=>converter.close(cancelled());
-    signal?.addEventListener("abort",abort,{once:true});
-    let initialized=false,retry=false;
+  let converter=null,attempt=0,initialized=false,converting=false,active=true;
+  const abort=()=>converter?.close(cancelled());
+  signal?.addEventListener("abort",abort,{once:true});
+  async function recover(phase){
+    converter?.close();converter=null;initialized=false;
+    checkAbort(signal);onState({stage:"retry",attempt,phase});
+    await retryPause(workerOptions.times?.retryDelay??DEFAULT_TIMES.retryDelay,signal);
+  }
+  async function open(){
+    for(;;){
+      checkAbort(signal);++attempt;onState({stage:"init",attempt});checkAbort(signal);
+      converter=createWordWorker(fonts,onProgress,workerOptions);
+      try{await converter.initialize();checkAbort(signal);initialized=true;return;}
+      catch(e){
+        checkAbort(signal);
+        if(attempt>=2||e?.code!=="WORD_INIT_TIMEOUT")throw e;
+        await recover("init");
+      }
+    }
+  }
+  try{
+    await open();
+    const session={
+      isReady:()=>active&&!converting&&!!converter?.isReady(),
+      async convert(bytes){
+        checkAbort(signal);
+        if(!active||converting||!converter?.isReady())throw Error("El motor Word no está listo.");
+        converting=true;
+        try{
+          for(;;){
+            checkAbort(signal);onState({stage:"convert",attempt});checkAbort(signal);
+            try{const pdf=await converter.convert(bytes);checkAbort(signal);return pdf;}
+            catch(e){
+              checkAbort(signal);
+              if(attempt>=2||e?.code!=="WORD_CONVERT_TIMEOUT")throw e;
+              await recover("convert");await open();
+            }
+          }
+        }finally{converting=false;}
+      }
+    };
+    const result=await work(session);checkAbort(signal);return result;
+  }finally{
+    active=false;
     try{
-      checkAbort(signal);await converter.initialize();checkAbort(signal);initialized=true;
-      const session={
-        isReady:()=>converter.isReady(),
-        async convert(bytes){
-          checkAbort(signal);onState({stage:"convert",attempt});
-          const pdf=await converter.convert(bytes);checkAbort(signal);return pdf;
-        }
-      };
-      const result=await work(session);checkAbort(signal);return result;
-    }catch(e){
-      checkAbort(signal);
-      if(!initialized&&attempt===1&&e?.code==="WORD_INIT_TIMEOUT")retry=true;
-      else throw e;
-    }finally{
       if(initialized&&!signal?.aborted){
         onState({stage:"dispose",attempt});
         const drained=await converter.dispose();
         onState({stage:"disposed",attempt,drained});
-      }else converter.close();
-      signal?.removeEventListener("abort",abort);
-    }
-    if(retry){
-      onState({stage:"retry",attempt});
-      await retryPause(workerOptions.times?.retryDelay??DEFAULT_TIMES.retryDelay,signal);
-    }
+      }
+    }finally{converter?.close();signal?.removeEventListener("abort",abort);}
   }
-  throw Error("No se pudo iniciar el motor Word.");
 }
 
 export async function convertWordBytes(bytes,options={}){

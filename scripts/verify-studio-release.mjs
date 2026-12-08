@@ -22,7 +22,7 @@ for(const item of manifest.files){
 async function walk(dir,prefix=""){const result=[];for(const e of await readdir(dir,{withFileTypes:true})){assert.ok(!e.isSymbolicLink());const path=prefix+e.name;if(e.isDirectory())result.push(...await walk(dir+"/"+e.name,path+"/"));else result.push(path);}return result;}
 assert.deepEqual([...paths].sort(),(await walk(root)).filter(p=>p!=="release-manifest.json").sort());assert.equal(total,manifest.totalBytes);
 const asset="assets/"+info.build+"/";
-assert.ok((await load(asset+"vendor/pdfjs/pdf.worker.mjs")).toString().includes("libellus-actualtext-v1"));assert.ok(paths.has(asset+"pdf-actualtext.mjs"));
+assert.ok((await load(asset+"vendor/pdfjs/pdf.worker.mjs")).toString().includes("libellus-actualtext-v1"));assert.ok(paths.has(asset+"pdf-actualtext.mjs"));assert.ok(paths.has(asset+"word-tools.mjs"));
 for(const lang of ["spa","cat","lat","grc","ell","eng"])assert.ok(paths.has(asset+"vendor/ocr/langs/"+lang+".traineddata"));
 if(info.qpdf){assert.equal(info.qpdf,"12.4.3");assert.ok(paths.has(asset+"vendor/qpdf/qpdf.wasm"));assert.ok(paths.has(asset+"vendor/qpdf/provenance.json"));assert.ok(html.includes('data-qpdf="12.4.3"'));}
 else assert.ok(html.includes('data-qpdf="unavailable"'));
