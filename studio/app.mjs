@@ -11,6 +11,154 @@ import {createAnnotationEditor} from "./annotation-ui.mjs";
 import {inspectMetadata,applyMetadata,normalizeMetadata,bookmarkTitle} from "./document.mjs";
 import {passwordOK} from "./security-core.mjs";
 const $=id=>document.getElementById(id),KEY="libellus-studio:v1:appearance",WINDOW=24;
+
+// Native selects remain the canonical values and event targets. The visible
+// radio-style controls only delegate to them; no PDF option logic is duplicated.
+const segmentLabels={
+  "wordMode": [
+    "Automática (A4 → A5; A5 intacto)",
+    "Adaptar a A5",
+    "Reducción proporcional desde PDF"
+  ],
+  "wordMargins": [
+    "Proporcionales",
+    "Folleto (≤ 13,5 mm)",
+    "Originales"
+  ],
+  "imageOrientation": [
+    "Automática",
+    "Vertical",
+    "Horizontal"
+  ],
+  "editScope": [
+    "Todas",
+    "Selección"
+  ],
+  "resizeOrientation": [
+    "Conservar",
+    "Vertical",
+    "Horizontal"
+  ],
+  "interleaveScope": [
+    "Todas",
+    "Selección"
+  ],
+  "splitMode": [
+    "Cantidad",
+    "Intervalos",
+    "Pares / impares"
+  ],
+  "printMode": [
+    "Folleto",
+    "2 por cara",
+    "Separar dobles",
+    "Deshacer imposición"
+  ],
+  "printInput": [
+    "1 por cara",
+    "2 por cara",
+    "Automático"
+  ],
+  "convertScope": [
+    "Todas",
+    "Selección"
+  ],
+  "convertFormat": [
+    "PNG",
+    "JPG"
+  ],
+  "compressionMode": [
+    "Conservar texto y vectores",
+    "Rasterizar (pierde texto)"
+  ],
+  "compressionLevel": [
+    "Alta calidad",
+    "Equilibrado",
+    "Máxima reducción"
+  ],
+  "ocrScope": [
+    "Todas",
+    "Selección"
+  ],
+  "ocrOutput": [
+    "PDF y TXT",
+    "Solo TXT"
+  ],
+  "protectScope": [
+    "Todas",
+    "Selección"
+  ],
+  "metaMode": [
+    "Predeterminados",
+    "Editar",
+    "Eliminar"
+  ]
+};
+const segmentGroups=[];
+function syncSegments(){
+  for(const {select,buttons} of segmentGroups){
+    for(const button of buttons){
+      const option=Array.from(select.options).find(o=>o.value===button.dataset.value);
+      const selected=select.value===button.dataset.value;
+      button.disabled=select.disabled||!option||option.disabled;
+      button.setAttribute("aria-checked",String(selected));
+      button.tabIndex=selected&&!button.disabled?0:-1;
+    }
+    if(!buttons.some(b=>b.tabIndex===0)){
+      const first=buttons.find(b=>!b.disabled);
+      if(first)first.tabIndex=0;
+    }
+  }
+}
+function initSegments(){
+  for(const [id,labels] of Object.entries(segmentLabels)){
+    const select=$(id),label=select?.parentElement;
+    if(!select||label?.tagName!=="LABEL"||select.options.length!==labels.length)continue;
+    const field=document.createElement("div");
+    for(const attr of label.attributes)field.setAttribute(attr.name,attr.value);
+    field.classList.add("segmented-field");
+    const caption=document.createElement("span");
+    caption.className="segment-label";caption.id=id+"-segment-label";
+    caption.textContent=Array.from(label.childNodes).filter(n=>n.nodeType===3).map(n=>n.textContent).join("").trim();
+    const group=document.createElement("div");
+    group.className="segments";group.dataset.segments=id;group.setAttribute("role","radiogroup");
+    group.setAttribute("aria-labelledby",caption.id);
+    if(id==="wordMode")group.classList.add("segments-vertical");
+    const choose=button=>{
+      if(button.disabled||select.value===button.dataset.value)return;
+      select.value=button.dataset.value;
+      select.dispatchEvent(new Event("input",{bubbles:true}));
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+      syncSegments();
+    };
+    const buttons=Array.from(select.options,(option,i)=>{
+      const button=document.createElement("button");
+      button.type="button";button.dataset.value=option.value;button.textContent=labels[i];
+      button.title=option.textContent;button.setAttribute("aria-label",option.textContent);
+      button.setAttribute("role","radio");button.tabIndex=-1;
+      button.addEventListener("click",()=>choose(button));
+      group.append(button);return button;
+    });
+    group.addEventListener("keydown",event=>{
+      if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
+      const available=buttons.filter(b=>!b.disabled);if(!available.length)return;
+      const index=available.indexOf(document.activeElement);
+      const next=event.key==="Home"?0:event.key==="End"?available.length-1:
+        (Math.max(0,index)+(event.key==="ArrowLeft"||event.key==="ArrowUp"?-1:1)+available.length)%available.length;
+      event.preventDefault();available[next].focus();choose(available[next]);
+    });
+    label.replaceWith(field);select.hidden=true;select.tabIndex=-1;
+    field.append(caption,select,group);
+    segmentGroups.push({select,buttons});
+    select.addEventListener("change",syncSegments);
+  }
+  // Existing refresh functions may change disabled states independently.
+  const observer=new MutationObserver(syncSegments);
+  for(const {select} of segmentGroups)observer.observe(select,{attributes:true,attributeFilter:["disabled"],subtree:true});
+  document.addEventListener("studio:options-changed",syncSegments);
+  syncSegments();
+}
+
 let model=new Workspace(),sources=new Map(),sourceId=0,busy=false,offset=0,renderEpoch=0,renderQueue=Promise.resolve(),rendererPromise,urls=[],drag=null,installPrompt=null,allowUnload=false;
 let localFont=null,pagella=null,audit=null,auditEpoch=0,auditQueue=Promise.resolve(),editPreviewPage=null,printState=null;
 let annotationEditor=null,annotationImages=new Map(),imageSerial=0;
@@ -599,7 +747,7 @@ function refresh(){
   $("prev").disabled=busy||offset===0;$("next").disabled=busy||offset+WINDOW>=n;$("window").disabled=busy||max===1;$("navigation").hidden=max===1;
   $("position").max=Math.max(1,n-k+1);
   for(const card of $("pages").querySelectorAll(".page-card")){const chosen=model.selected.has(card.dataset.id);card.classList.toggle("selected",chosen);card.querySelector("input").checked=chosen;card.querySelector("input").disabled=busy;card.querySelector(".handle").disabled=busy;card.querySelector(".thumbnail").disabled=busy;}
-  syncWorkspaceLayout();
+  syncWorkspaceLayout();syncSegments();
 }
 function pruneResources(){
   const usage=model.resourceUsage(),retired=[];
@@ -723,26 +871,26 @@ async function reset(){
 }
 function edit(fn,focus=false){if(busy)return;try{afterChange(fn(),focus);}catch(e){status(e.message);}}
 const TOOLS=Object.freeze({
-  organize:{title:"Organizar y unir PDF",hint:"Añade uno o varios documentos, arrastra las páginas y guarda el resultado.",pages:true,organizer:true},
-  extract:{title:"Extraer páginas",hint:"Marca las páginas que quieres conservar y exporta la selección.",pages:true},
-  split:{title:"Dividir PDF",hint:"Elige cómo repartir las páginas en varios archivos.",panel:"splitPanel",direct:true},
-  interleave:{title:"Intercalar escaneos",hint:"Añade primero los anversos y después los reversos; revisa el orden y aplica el intercalado.",panel:"interleavePanel",pages:true},
-  booklet:{title:"Imposición e impresión",hint:"Elige la operación, el formato de entrada y el papel. Comprueba la vista previa antes de generar.",panel:"bookletPanel",direct:true},
-  crop:{title:"Recortar márgenes",hint:"Indica los márgenes que quieres quitar. Previsualiza, aplica y guarda el PDF.",panel:"editPanel",edit:"crop"},
-  resize:{title:"Redimensionar páginas",hint:"Elige el tamaño de papel de destino. Previsualiza, aplica y guarda.",panel:"editPanel",edit:"resize"},
-  watermark:{title:"Marca de agua",hint:"Escribe el texto de la marca, ajusta su aspecto y aplícala antes de guardar.",panel:"editPanel",edit:"watermark"},
-  number:{title:"Numerar páginas",hint:"Comprueba si ya hay números, activa la numeración y elige una fuente. Después guarda.",panel:"numberPanel"},
-  annotate:{title:"Editor visual",hint:"Abre una página, elige una herramienta y dibuja sobre ella. Guarda el PDF cuando termines.",panel:"annotationPanel"},
-  ocr:{title:"OCR local",hint:"Selecciona los idiomas del escaneo y el formato de salida. Reconoce el texto sin conexión.",panel:"ocrPanel",direct:true},
-  metadata:{title:"Metadatos",hint:"Consulta los datos del documento, elige si deseas editarlos o eliminarlos y guarda una copia.",panel:"metadataPanel"},
-  bookmarks:{title:"Marcadores",hint:"Indica una página y el título de cada marcador. Después guarda el PDF.",panel:"bookmarkPanel"},
-  protect:{title:"Proteger PDF",hint:"Escribe y confirma una contraseña de apertura. Descarga el archivo cifrado.",panel:"securityPanel",direct:true},
-  imagepdf:{title:"Imágenes a PDF",hint:"Elige el papel antes de añadir las imágenes. Ordénalas y guarda un PDF.",pages:true,organizer:true},
-  pdfimages:{title:"PDF a imágenes",hint:"Elige JPG o PNG y la resolución. Exporta una imagen por página.",panel:"conversionPanel",kind:"images",direct:true},
-  compress:{title:"Comprimir PDF",hint:"Elige el método y el nivel de reducción. Compara el tamaño del archivo resultante.",panel:"conversionPanel",kind:"compress",direct:true},
-  grayscale:{title:"Escala de grises",hint:"Elige la resolución y convierte el PDF en páginas de imagen en gris.",panel:"conversionPanel",kind:"gray",direct:true},
-  extracttext:{title:"Extraer texto",hint:"Guarda el texto seleccionable como TXT. Para escaneos, usa OCR local.",panel:"conversionPanel",kind:"text",direct:true},
-  extractimages:{title:"Extraer imágenes",hint:"Recupera las imágenes incrustadas en PNG; varias imágenes se descargan en ZIP.",panel:"conversionPanel",kind:"embedded",direct:true}
+  organize:{title:"Organizar y unir PDF",hint:"",pages:true,organizer:true},
+  extract:{title:"Extraer páginas",hint:"",pages:true},
+  split:{title:"Dividir PDF",hint:"",panel:"splitPanel",direct:true},
+  interleave:{title:"Intercalar escaneos",hint:"Añade primero los anversos y después los reversos.",panel:"interleavePanel",pages:true},
+  booklet:{title:"Imposición e impresión",hint:"",panel:"bookletPanel",direct:true},
+  crop:{title:"Recortar márgenes",hint:"",panel:"editPanel",edit:"crop"},
+  resize:{title:"Redimensionar páginas",hint:"",panel:"editPanel",edit:"resize"},
+  watermark:{title:"Marca de agua",hint:"",panel:"editPanel",edit:"watermark"},
+  number:{title:"Numerar páginas",hint:"",panel:"numberPanel"},
+  annotate:{title:"Editor visual",hint:"",panel:"annotationPanel"},
+  ocr:{title:"OCR local",hint:"",panel:"ocrPanel",direct:true},
+  metadata:{title:"Metadatos",hint:"",panel:"metadataPanel"},
+  bookmarks:{title:"Marcadores",hint:"",panel:"bookmarkPanel"},
+  protect:{title:"Proteger PDF",hint:"",panel:"securityPanel",direct:true},
+  imagepdf:{title:"Imágenes a PDF",hint:"Elige el papel antes de añadir imágenes.",pages:true,organizer:true},
+  pdfimages:{title:"PDF a imágenes",hint:"",panel:"conversionPanel",kind:"images",direct:true},
+  compress:{title:"Comprimir PDF",hint:"",panel:"conversionPanel",kind:"compress",direct:true},
+  grayscale:{title:"Escala de grises",hint:"Convierte las páginas en imágenes en gris.",panel:"conversionPanel",kind:"gray",direct:true},
+  extracttext:{title:"Extraer texto",hint:"Para escaneos, usa OCR local.",panel:"conversionPanel",kind:"text",direct:true},
+  extractimages:{title:"Extraer imágenes",hint:"",panel:"conversionPanel",kind:"embedded",direct:true}
 });
 let activeTool="organize",combined=false;
 const toolPanels=["bookmarkPanel","annotationPanel","editPanel","numberPanel","interleavePanel","splitPanel","bookletPanel","conversionPanel","ocrPanel","metadataPanel","securityPanel"];
@@ -750,7 +898,7 @@ const scopedControls={editPanel:"editScope",conversionPanel:"convertScope",ocrPa
 function syncWorkspaceLayout(resetPanels=false){
   const t=TOOLS[activeTool],workspace=$("workspace"),organizing=combined||t.organizer;
   workspace.dataset.layout=combined?"complete":"focused";workspace.dataset.activeTool=activeTool;
-  $("workspaceTitle").textContent=t.title;$("workspaceHint").textContent=combined?"Vista completa: combina varias herramientas sobre los mismos documentos.":t.hint;
+  $("workspaceTitle").textContent=t.title;$("workspaceHint").textContent=combined?"":t.hint;$("workspaceHint").hidden=!$("workspaceHint").textContent;
   $("layoutToggle").textContent=combined?"Vista simplificada":"Vista completa";$("layoutToggle").setAttribute("aria-pressed",String(combined));$("layoutToggle").disabled=busy;
   for(const id of toolPanels){
     const panel=$(id);panel.classList.add("tool-panel");panel.classList.toggle("current-tool",id===t.panel);
@@ -1031,7 +1179,7 @@ annotationEditor=createAnnotationEditor({
   }
 });
 document.querySelector('[data-tool="protect"]').hidden=!qpdfAvailable;
-applyAppearance();refresh();
+initSegments();applyAppearance();refresh();
 void savedFont().then(value=>{if(value&&!localFont){const bytes=new Uint8Array(value.bytes),info=inspectFont(bytes,window.fontkit,true);localFont={bytes,name:info.name,saved:true};refreshNumber();annotationEditor?.refresh();}}).catch(()=>{});
 
 // One-time return to Word after explicitly activating cross-origin isolation.

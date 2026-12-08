@@ -1,0 +1,29 @@
+# Rediseño de los espacios de trabajo de Studio
+
+Base: 9bf9f970a93a6190a2acdfdf476240f915fcb735 (1.1.2). Rama de trabajo independiente; no publicar hasta superar la auditoría.
+
+## Primera intervención
+- Mantener todos los IDs de los controles y las opciones y valores nativos del HTML. No cambiar motores de documento, exportación, seguridad, OCR ni Word.
+- Compactar paneles, grupos, espaciado y tipografía; conservar color personalizable, negro OLED y zonas seguras iOS.
+- Interruptores con checkbox nativo para opciones binarias; conservar checkboxes de selección de páginas e idiomas.
+- 17 selectores estáticos se presentan como grupos de opciones visibles; sincronizar valor, teclado, desactivación, Word y restauraciones programáticas. El desplegable nativo sigue siendo la fuente de verdad.
+- Mantener las advertencias de pérdida de texto, orden de escaneos y adaptación de documentos. Reducir las instrucciones redundantes de cabecera.
+
+## Inventario funcional y siguiente intervención
+| Modalidad | Controles/operaciones a conservar |
+|---|---|
+| Organizar/unir | Importación PDF/imágenes, inserción, selección por intervalo/origen/paridad, rotación, duplicar/eliminar/blanco, reordenación, historial, miniaturas, exportación |
+| Extraer/dividir | Ámbito, selección, intervalo, grupos, paridad, exportaciones |
+| Intercalar | Ámbito, anversos, inversión y giro, aplicar/guardar |
+| Imposición | Cuatro operaciones, entrada y corte, papel, cuadernillos, márgenes, separación, contraportada, marcas, RTL, reversos, compensación, prueba, calibración, perfiles, tres vistas, exportación |
+| Word | Motor, archivo, tres adaptaciones, tres márgenes, comparación, fuentes locales, alternativas manuales, avisos de seguridad, revisión, exportación y cancelación |
+| Anotar | Diez herramientas, color, opacidad, grosor, relleno, texto/fuente, imagen, selección, historial, navegación, zoom, pantalla completa |
+| Recortar/redimensionar/marca | Ámbito, márgenes, formato/orientación/medidas, texto/color/tamaño/opacidad/ángulo, vista, aplicar/restaurar/exportar |
+| Numerar | Activación, portada, fuente, vista, exportación |
+| Imágenes a PDF | Papel, orientación, resolución, margen, organización y exportación |
+| PDF a imágenes/comprimir/grises | Ámbito, PNG/JPG, resolución/calidad, dos métodos de compresión, niveles, avisos y exportación |
+| Extraer texto/imágenes | Ámbito y exportación |
+| OCR | Ámbito, salida, resolución, distribución, idiomas, omitir texto existente, cancelar, resultados |
+| Metadatos/marcadores/proteger | Copiar/editar/eliminar propiedades, marcadores editables, contraseña/confirmación/ámbito, disponibilidad del motor y exportación |
+
+Pendiente: distribución documento-ajustes por herramienta y anchura, simplificación de importación/exportación, recorrido completo de estados y avisos, pruebas visuales en 320/390/820/1024/1366 px, iPad Split View, modos claro/OLED y WebKit/Chromium. Comparar resultados PDF con la base y comprobar Word, actualización PWA y offline. No tratar una inspección estática como una validación de navegador.
