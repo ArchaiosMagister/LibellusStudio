@@ -255,11 +255,15 @@ function wordWorkerOptions(token,signal){
       if(token!==epoch||!Number.isFinite(i.percent))return;
       status((i.operation==="init"?"Iniciando motor Word: ":"Convirtiendo Word: ")+Math.round(i.percent)+" %");
     },
-    onState:({stage,attempt,drained})=>{
+    onState:({stage,attempt,drained,phase})=>{
       if(token!==epoch)return;
       if(stage==="init")status("Iniciando motor local de Word"+(attempt===2?" (segundo intento)":"")+"…");
       else if(stage==="convert")status("Convirtiendo a PDF…");
-      else if(stage==="retry"){console.info("Libellus Word: reintento de inicialización");status("Reiniciando el motor tras un bloqueo de arranque…");}
+      else if(stage==="retry"){
+        const exporting=phase==="convert";
+        console.info("Libellus Word: "+(exporting?"reintento de exportación tras tiempo agotado":"reintento de inicialización"));
+        status(exporting?"Reiniciando el motor tras un bloqueo de exportación…":"Reiniciando el motor tras un bloqueo de arranque…");
+      }
       else if(stage==="dispose")status("Finalizando operaciones y liberando memoria…");
       else if(stage==="disposed")console.info("Libellus Word: cierre "+(drained?"cola confirmada":"sin confirmación"));
     }
@@ -358,8 +362,8 @@ async function runComparison(token,signal){
       // same native failure separately for every remaining variant.
       while(next<entries.length)failed(entries[next++],e);
     }
-    // A worker that died during a conversion will end the current group.
-    // Remaining layouts may use a fresh session; never repeat a DOCX export.
+    // The session can recover one timed-out export without repeating any
+    // completed layout. A definitive failure ends the current group.
     for(const item of group){
       assertCurrent(token);
       const {entry,action}=item,preset=entry.preset;select(entry);

@@ -10,6 +10,10 @@ import {PDFDocument} from "pdf-lib";
 import {zipSync,unzipSync} from "fflate";
 const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",wordStable=clientWord&&process.env.LIBELLUS_WORD_STABLE==="1",wordBeta=clientWord&&!wordStable,root=resolve(wordBeta?"dist-word-beta":"dist-studio"),prefix=wordBeta?"/LibellusStudio/word-beta/":"/LibellusStudio/",betaPrefix="/LibellusStudio/word-beta/",qa=resolve(".qa-word");await mkdir(qa,{recursive:true});
 const types={".html":"text/html",".mjs":"text/javascript",".js":"text/javascript",".json":"application/json",".css":"text/css",".webmanifest":"application/manifest+json",".svg":"image/svg+xml",".png":"image/png",".wasm":"application/wasm",".data":"application/octet-stream",".otf":"font/otf"};
+// Two bounded worker lifetimes: each may spend 20s loading, 180s initializing
+// and 180s exporting. A comparison can additionally export two other variants.
+// This is only the outer Playwright wait; native timeouts and all assertions stay.
+const singleDeadline=900000,comparisonDeadline=1200000;
 const reqs=[];
 const server=createServer(async(req,res)=>{
   try{
@@ -90,7 +94,7 @@ async function run(type,name){
       await page.locator("#wordConvert").click();
       const statusTimer=setInterval(async()=>{try{console.log(name,label,await page.locator("#wordStatus").textContent());}catch{}},10000);
       try{
-      await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[href]").length===2||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar")||!document.querySelector("#wordReview").hidden,{},{timeout:360000}).catch(async e=>{console.log(await page.locator("#wordStatus").textContent());throw e;});
+      await page.waitForFunction(()=>document.querySelectorAll("#wordResults a[href]").length===2||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar")||!document.querySelector("#wordReview").hidden,{},{timeout:singleDeadline}).catch(async e=>{console.log(await page.locator("#wordStatus").textContent());throw e;});
       }finally{clearInterval(statusTimer);}
       const status=await page.locator("#wordStatus").textContent(),audit=await page.locator("#wordAudit").textContent();
       // Always preserve the reading PDF and independent extraction diagnostics
@@ -195,7 +199,7 @@ async function run(type,name){
     // All three layouts from the very same A4 source, while still offline.
     const beforeMode=await page.locator("#wordMode").inputValue(),beforeMargins=await page.locator("#wordMargins").inputValue();
     await page.locator("#wordCompare").click();
-    await page.waitForFunction(()=>/^\d de 3 versiones de lectura/.test(document.querySelector("#wordStatus").textContent)||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:420000});
+    await page.waitForFunction(()=>/^\d de 3 versiones de lectura/.test(document.querySelector("#wordStatus").textContent)||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:comparisonDeadline});
     assert.match(await page.locator("#wordStatus").textContent(),/3 de 3 versiones de lectura · 3 folletos A4/);
     assert.equal(await page.locator("#wordMode").inputValue(),beforeMode);assert.equal(await page.locator("#wordMargins").inputValue(),beforeMargins);
     const cards=page.locator("#wordComparisons [data-word-variant]");assert.equal(await cards.count(),3);
@@ -225,7 +229,7 @@ async function run(type,name){
     await page.waitForFunction(()=>document.querySelector("#wordDetected").textContent.includes("A4 vertical")&&!document.querySelector("#wordConvert").disabled);
     assert.ok(await page.locator("#wordBookletOptions").isHidden());assert.ok(await page.locator("#wordCompare").isHidden());
     await page.locator("#wordConvert").click();
-    await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.includes("PDF en formato original")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:360000});
+    await page.waitForFunction(()=>document.querySelector("#wordStatus").textContent.includes("PDF en formato original")||document.querySelector("#wordStatus").textContent.startsWith("No se pudo completar"),{},{timeout:singleDeadline});
     assert.match(await page.locator("#wordStatus").textContent(),/PDF en formato original/);assert.equal(await page.locator("#wordAudit").textContent(),"");assert.equal(await page.locator("#wordResults a").count(),1);
     const [originalDownload]=await Promise.all([page.waitForEvent("download"),page.locator("#wordResults a").click()]);
     const originalPath=qa+"/"+name+"-original-A4.pdf";await originalDownload.saveAs(originalPath);
