@@ -61,10 +61,18 @@ export async function testStudioGlass({browser,url,file,name}){
   await picker.selectOption('classic');
   assert.equal(await page.locator('[data-schola-glass-active]').count(),0);
   await picker.selectOption('glass');
+  // Wait for the browser to propagate the emulated accessibility setting,
+  // not just for zero canvases (also true while mounting asynchronously).
   await page.emulateMedia({reducedMotion:'reduce'});
-  await page.waitForFunction(()=>document.querySelectorAll('[data-schola-optics-canvas]').length===0);
+  await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches&&document.querySelectorAll('[data-schola-optics-canvas]').length===0);
   await picker.selectOption('auto');
-  assert.equal(await page.locator('html').getAttribute('data-studio-style'),'classic');
+  await page.waitForFunction(()=>document.documentElement.dataset.studioStyleChoice==='auto'&&document.documentElement.dataset.studioStyle==='classic');
+  assert.equal(await page.locator('[data-schola-glass-active]').count(),0);
+  // A real preference change must re-enable the requested automatic style.
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches&&document.documentElement.dataset.studioStyle==='glass');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>document.documentElement.dataset.studioStyle==='classic'&&document.querySelectorAll('[data-schola-glass-active]').length===0);
   await picker.selectOption('classic');
   assert.equal(await page.locator('.page-card').count(),3);
   assert.deepEqual(errors,[]);
