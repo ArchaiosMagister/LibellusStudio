@@ -30,6 +30,24 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.locator('#theme').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   await page.setViewportSize({width:820,height:1180});
+  // Check an existing native radio group: the hidden select must remain
+  // authoritative and keyboard navigation must update aria-checked.
+  await page.locator('[data-tool="split"]').click();
+  await page.locator('[data-segments="splitMode"]').scrollIntoViewIfNeeded();
+  const group=page.locator('[data-segments="splitMode"]');
+  if(optical){
+   await page.waitForFunction(()=>document.querySelector('[data-segments="splitMode"]').dataset.scholaOpticsReady==='tabs');
+  }
+  const button=group.locator('button[role="radio"]').nth(1);
+  await button.click();
+  const selected=await button.getAttribute('data-value');
+  assert.equal(await page.locator('#splitMode').inputValue(),selected);
+  assert.equal(await button.getAttribute('aria-checked'),'true');
+  await button.press('ArrowRight');
+  const next=group.locator('button[role="radio"][aria-checked="true"]');
+  assert.equal(await next.count(),1);
+  assert.equal(await page.locator('#splitMode').inputValue(),await next.getAttribute('data-value'));
+  await page.locator('#homeButton').click();
   await page.locator('[data-tool="organize"]').click();
   await page.locator('#files').setInputFiles(file);
   await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});

@@ -28,3 +28,11 @@ html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) .segments[data-sc
  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
 }
 html[data-studio-style="glass"] [data-schola-tabs-moving]>button[aria-checked=true]{color:inherit!important;}
+
+/* Selected text remains readable on the pale shader tint in either theme. */
+html[data-studio-style="glass"] header .header-tools>button[data-schola-optics-ready=surface]{
+ color:#27232a;
+}
+html[data-theme=dark][data-studio-style="glass"] header .header-tools>button[data-schola-optics-ready=surface]{
+ color:#f0f0f0;
+}

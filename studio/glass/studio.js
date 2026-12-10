@@ -31,7 +31,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  function reconcile(){
   if(!active)return;
   // Limit visible optical surfaces; keep native styling elsewhere.
-  const chosen=candidates.filter(item=>visible.has(item.host)).slice(0,6);
+  const chosen=candidates.filter(item=>visible.has(item.host)&&item.host.getClientRects().length).slice(0,6);
   const hosts=new Set(chosen.map(item=>item.host));
   for(const [host,release] of records)if(!hosts.has(host)){release();records.delete(host);}
   for(const {host,kind,captureRoot} of chosen)if(!records.has(host)&&host.isConnected)
