@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import {PDFDocument} from 'pdf-lib';
+
+// Separate page; leave all existing document, update and annotation regressions intact.
+export async function testStudioGlass({browser,url,file,name}){
+ const context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:'dark'});
+ const page=await context.newPage(),errors=[];page.on('pageerror',err=>errors.push(err.message));
+ try{
+  await page.goto(url);await page.waitForFunction(()=>document.documentElement.dataset.studioStyle==='classic');
+  const picker=page.locator('#glassStyle');
+  assert.equal(await picker.inputValue(),'classic');
+  assert.equal(await page.locator('[data-schola-optics-canvas]').count(),0);
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(e=>e.name.endsWith('/glass/engine.js'))),false);
+  if(name==='Chromium'){
+   await page.waitForFunction(()=>!!navigator.serviceWorker.controller&&document.querySelector('#offlineStatus').textContent.includes('todos los recursos guardados'),{},{timeout:120000});
+   await context.setOffline(true);
+  }
+  await picker.selectOption('glass');
+  await page.waitForFunction(()=>['webgl','fallback'].includes(document.documentElement.dataset.studioOptics),{},{timeout:30000});
+  if(name==='Chromium')assert.equal(await page.locator('html').getAttribute('data-studio-optics'),'webgl');
+  const optical=await page.locator('html').getAttribute('data-studio-optics')==='webgl';
+  if(optical){
+   await page.waitForFunction(()=>document.querySelector('#theme').dataset.scholaOpticsReady==='surface');
+   const pixels=await page.locator('#theme > canvas').evaluate(canvas=>canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12));
+   assert.ok(pixels);
+  }
+  await page.setViewportSize({width:320,height:780});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'glass header at 320px');
+  await page.locator('#accent').selectOption('blue');
+  await page.locator('#theme').click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  await page.setViewportSize({width:820,height:1180});
+  await page.locator('[data-tool="organize"]').click();
+  await page.locator('#files').setInputFiles(file);
+  await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
+  assert.equal(await page.locator('.page-card [data-schola-optics-canvas],#annotationStage [data-schola-optics-canvas]').count(),0);
+  await page.locator('#exportAll').click();
+  await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('#downloads a[download]').length===1,{},{timeout:60000});
+  const result=await page.locator('#downloads a[download]').first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())));
+  assert.equal((await PDFDocument.load(Uint8Array.from(result))).getPageCount(),3);
+  assert.equal(await page.locator('.page-card').count(),3);
+  await picker.selectOption('classic');
+  assert.equal(await page.locator('[data-schola-glass-active]').count(),0);
+  await picker.selectOption('glass');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>document.querySelectorAll('[data-schola-optics-canvas]').length===0);
+  await picker.selectOption('auto');
+  assert.equal(await page.locator('html').getAttribute('data-studio-style'),'classic');
+  await picker.selectOption('classic');
+  assert.equal(await page.locator('.page-card').count(),3);
+  assert.deepEqual(errors,[]);
+  console.log(name+': Studio Cristal, preferencia, píxeles, documento intacto y exportación PDF correctos.');
+ }finally{await context.close();}
+}

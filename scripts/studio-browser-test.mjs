@@ -6,6 +6,7 @@ import {resolve,extname,sep} from "node:path";
 import {chromium,webkit} from "playwright";
 import {PDFDocument,PDFOperator,PDFName,PDFHexString,rgb} from "pdf-lib";
 import {zipSync,unzipSync} from "fflate";
+import {testStudioGlass} from "./studio-glass-browser-test.mjs";
 
 // Exercise the visible choice, not a hidden implementation detail.
 async function selectStudioOption(page,id,value){
@@ -48,9 +49,10 @@ for(let i=0;i<2;i++){const p=textDoc.addPage([240,320]);p.drawText("Texto del cu
 const textFile={name:"cuaderno.pdf",mimeType:"application/pdf",buffer:Buffer.from(await textDoc.save())};
 async function run(browserType,name){
   studioRevision=1;
-  const browser=await browserType.launch({headless:true}),context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:"dark",acceptDownloads:true}),page=await context.newPage(),errors=[],requests=[];
+  const browser=await browserType.launch({headless:true,...(name==="Chromium"?{args:["--use-angle=swiftshader","--enable-unsafe-swiftshader"]}:{})}),context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:"dark",acceptDownloads:true}),page=await context.newPage(),errors=[],requests=[];
   page.on("pageerror",e=>errors.push(e.message));page.on("request",r=>requests.push(r.url()));
   try{
+    await testStudioGlass({browser,url,file,name});
     const stable=await context.newPage();await stable.goto(origin+"/Libellus/");await stable.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:90000});assert.equal(await stable.title(),"Libellus");
     await page.goto(url);assert.equal(await page.title(),"Libellus Studio");
     assert.equal(await page.locator("#studioVersion").textContent(),"Procesamiento local · Studio "+studioBuild.version);

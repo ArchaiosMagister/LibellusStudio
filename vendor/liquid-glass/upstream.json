@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/bilalgursen/liquid-glass",
+  "revision": "bd3f6213581817b8f376e4183882c1b5e5683b1c",
+  "license": "MIT",
+  "files": [
+    {
+      "path": "src/components/liquid-glass/engine.ts",
+      "name": "engine.ts",
+      "gitBlob": "e0911f651fce0d6c1c388727db532fb1352c9777"
+    },
+    {
+      "path": "src/components/liquid-glass/dom-snapshot.ts",
+      "name": "dom-snapshot.ts",
+      "gitBlob": "c522baa20171f15d9ca5ce55a194ad94774182b0"
+    },
+    {
+      "path": "LICENSE",
+      "name": "LICENSE",
+      "gitBlob": "5ebf61bea63c5331eace3da26f68300aedfcf5bf"
+    }
+  ],
+  "schola": {
+    "revision": "3242df4fdb3f154838b1fc568f009c1f947d1104",
+    "version": "0.1.0-rc.1",
+    "adaptation": "Native aria-checked radio groups in filter surfaces, with one additional mutation attribute. All upstream renderer sources unchanged."
+  }
+}

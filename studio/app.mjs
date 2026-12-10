@@ -10,6 +10,8 @@ import {makeZip,PRESETS} from "./conversion-core.mjs";
 import {createAnnotationEditor} from "./annotation-ui.mjs";
 import {inspectMetadata,applyMetadata,normalizeMetadata,bookmarkTitle} from "./document.mjs";
 import {passwordOK} from "./security-core.mjs";
+import {createStudioGlass} from "./glass/studio.js";
+let glass=null;
 const $=id=>document.getElementById(id),KEY="libellus-studio:v1:appearance",WINDOW=24;
 
 // Native selects remain the canonical values and event targets. The visible
@@ -253,6 +255,7 @@ function applyAppearance(){
   $("thumbSize").value=appearance.size;$("pages").dataset.size=appearance.size;syncSegments();
   document.querySelector('meta[name="theme-color"]').content=appearance.theme==="dark"?"#000000":"#f4f4ef";
   try{localStorage.setItem(KEY,JSON.stringify(appearance));}catch{}
+  glass?.invalidate();
 }
 const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 let statusTimer=null;
@@ -285,7 +288,7 @@ function download(bytes,name,type="application/pdf"){
   a.href=url;a.download=name;row.append(a);if(blob.type!=="application/zip"){view.href=url;view.target="_blank";view.rel="noopener";row.append(view);}
   $("downloads").append(row);$("resultPlaceholder").hidden=true;
 }
-function setBusy(on){busy=on;$("homeButton").disabled=on;$("update").disabled=on||updateInFlight;refresh();}
+function setBusy(on){busy=on;glass?.suspend(on);$("homeButton").disabled=on;$("update").disabled=on||updateInFlight;refresh();}
 async function getFont(key){
   if(!window.fontkit)throw Error("Motor de fuentes no disponible.");
   if(key==="palatino"){
@@ -1273,6 +1276,7 @@ annotationEditor=createAnnotationEditor({
 });
 document.querySelector('[data-tool="protect"]').hidden=!qpdfAvailable;
 initSegments();applyAppearance();refresh();
+glass=createStudioGlass($("glassStyle"),{key:KEY+":glass-style"});
 void savedFont().then(value=>{if(value&&!localFont){const bytes=new Uint8Array(value.bytes),info=inspectFont(bytes,window.fontkit,true);localFont={bytes,name:info.name,saved:true};refreshNumber();annotationEditor?.refresh();}}).catch(()=>{});
 
 // One-time return to Word after explicitly activating cross-origin isolation.
