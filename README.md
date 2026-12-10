@@ -6,4 +6,4 @@ Herramientas PDF locales, organizador, impresión de folletos, conversiones, ano
 
 [Documentación técnica, funciones y límites](README-STUDIO.md) · [Validación y despliegue](.github/workflows/studio-validation.yml)
 
-Origen: `ArchaiosMagister/Libellus`, rama `feat/libellus-studio`, commit `a88077bf20db5caed4a3a64a3a827a87e7213e38`. Se conserva el motor original como dependencia local y sus pruebas; el workflow de Libellus no despliega desde este repositorio. Ajuste de la comprobación de versión de QPDF para WebAssembly.
+Origen: `ArchaiosMagister/Libellus`, rama `feat/libellus-studio`, commit `a88077bf20db5caed4a3a64a3a827a87e7213e38`. Se conserva el motor original como dependencia local y sus pruebas; el workflow histórico de Libellus se ha retirado y todas las validaciones y publicaciones corresponden a Libellus Studio. Ajuste de la comprobación de versión de QPDF para WebAssembly.
