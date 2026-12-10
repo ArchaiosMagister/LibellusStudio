@@ -33,6 +33,8 @@ export async function testStudioGlass({browser,url,file,name}){
   // Check an existing native radio group: the hidden select must remain
   // authoritative and keyboard navigation must update aria-checked.
   await page.locator('[data-tool="split"]').click();
+  await page.locator('#files').setInputFiles(file);
+  await page.waitForFunction(()=>!document.querySelector('#splitMode').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
   await page.locator('[data-segments="splitMode"]').scrollIntoViewIfNeeded();
   const group=page.locator('[data-segments="splitMode"]');
   if(optical){
@@ -49,7 +51,6 @@ export async function testStudioGlass({browser,url,file,name}){
   assert.equal(await page.locator('#splitMode').inputValue(),await next.getAttribute('data-value'));
   await page.locator('#homeButton').click();
   await page.locator('[data-tool="organize"]').click();
-  await page.locator('#files').setInputFiles(file);
   await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
   assert.equal(await page.locator('.page-card [data-schola-optics-canvas],#annotationStage [data-schola-optics-canvas]').count(),0);
   await page.locator('#exportAll').click();
