@@ -1,0 +1,47 @@
+/* Optional, scoped fallback: only registered and enabled hosts are styled.
+   The application's existing layout and native controls remain authoritative. */
+[data-schola-glass-active] {
+  --_sg-face:var(--glass-face,rgba(248,250,255,.82));
+  --_sg-rim:var(--glass-rim,rgba(80,100,130,.32));
+  --_sg-ink:var(--glass-selected-ink,#182532);
+  border-radius:var(--glass-radius,24px);
+  background:var(--_sg-face);
+  border-color:var(--_sg-rim);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.64),0 4px 14px rgba(20,30,50,.12);
+  -webkit-backdrop-filter:blur(14px) saturate(135%);
+  backdrop-filter:blur(14px) saturate(135%);
+}
+html:is([data-theme="dark"],[data-theme="oled"]) [data-schola-glass-active] {
+  --_sg-face:var(--glass-face,rgba(25,31,42,.86));
+  --_sg-rim:var(--glass-rim,rgba(180,195,220,.28));
+  --_sg-ink:var(--glass-selected-ink,#152132);
+}
+[data-schola-glass-active][data-schola-optics-host] {isolation:isolate;}
+[data-schola-glass-active][data-schola-position-static] {position:relative;}
+[data-schola-glass-active] > [data-schola-optics-canvas] {
+  position:absolute;z-index:-1;pointer-events:none;width:0;height:0;
+  max-width:calc(100% + 28px);max-height:calc(100% + 48px);
+}
+[data-schola-glass-active][data-schola-optics-ready="surface"] {
+  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
+[data-schola-glass-active]:is([data-schola-optics-ready="tabs"],[data-schola-glass-active="tabs"],[data-schola-glass-active="filters"])
+  :is([role="tab"][aria-selected="true"],button[aria-pressed="true"]) {
+  border-radius:999px;background:var(--glass-selected,#d4e5fb);color:var(--_sg-ink);
+}
+[data-schola-glass-active][data-schola-optics-ready="tabs"]
+  :is([role="tab"][aria-selected="true"],button[aria-pressed="true"]) {
+  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+}
+[data-schola-glass-active][data-schola-tabs-moving]
+  :is([role="tab"][aria-selected="true"],button[aria-pressed="true"]) {color:inherit!important;}
+@media (prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  [data-schola-glass-active] > [data-schola-optics-canvas]{visibility:hidden;}
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  [data-schola-glass-active]{
+    background:Canvas!important;color:CanvasText!important;border-color:CanvasText!important;
+    box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  }
+}

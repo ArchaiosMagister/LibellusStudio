@@ -1,0 +1,38 @@
+@import './glass/styles.css';
+/* Scoped Studio optical layer; the PDF and DOCX workspace retains its layout. */
+.studio-glass-preference{display:inline-flex;align-items:center;min-width:0;}
+.studio-glass-preference select{max-width:100%;min-height:44px;}
+html[data-studio-style="glass"] [data-schola-glass-active]{
+ --glass-face:var(--surface);--glass-rim:var(--line);--glass-radius:999px;
+ --glass-selected:var(--soft);--glass-selected-ink:var(--fg);
+}
+html[data-theme=dark][data-studio-style="glass"] [data-schola-glass-active]{
+ --glass-face:#171717;--glass-selected:#28282a;--glass-selected-ink:#f0f0f0;
+}
+html[data-studio-style="glass"] header .header-tools>button[data-schola-glass-active]{
+ background:var(--glass-face);color:var(--fg);border-radius:999px;
+}
+html[data-studio-style="glass"] header .header-tools>button[data-schola-optics-ready=surface]{
+ background:transparent!important;box-shadow:none!important;
+}
+html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) .segments[data-schola-glass-active]{
+ --glass-radius:16px;padding:2px;
+}
+html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) .segments[data-schola-glass-active]>button{
+ border-radius:12px;
+}
+html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) .segments[data-schola-glass-active]>button[aria-checked=true]{
+ background:var(--glass-selected);color:var(--glass-selected-ink);box-shadow:none;
+}
+html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) .segments[data-schola-optics-ready=tabs]>button[aria-checked=true]{
+ background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+}
+html[data-studio-style="glass"] [data-schola-tabs-moving]>button[aria-checked=true]{color:inherit!important;}
+
+/* Selected text remains readable on the pale shader tint in either theme. */
+html[data-studio-style="glass"] header .header-tools>button[data-schola-optics-ready=surface]{
+ color:#27232a;
+}
+html[data-theme=dark][data-studio-style="glass"] header .header-tools>button[data-schola-optics-ready=surface]{
+ color:#f0f0f0;
+}

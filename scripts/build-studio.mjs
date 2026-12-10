@@ -4,8 +4,10 @@ import {cp,mkdir,readFile,writeFile,rm,readdir,rename,access} from "node:fs/prom
 import {createHash} from "node:crypto";
 import {Resvg} from "@resvg/resvg-js";
 import {patchActualText} from "./patch-pdfjs-actualtext.mjs";
+import {buildStudioGlass} from "./build-studio-glass.mjs";
 const clientWord=process.env.LIBELLUS_WORD_CLIENT==="1",wordStable=clientWord&&process.env.LIBELLUS_WORD_STABLE==="1",wordBeta=clientWord&&!wordStable,root=wordBeta?"dist-word-beta":"dist-studio",stable=JSON.parse(await readFile("dist/build-info.json","utf8")),version=wordStable?"1.1.0":wordBeta?"1.1.0-compat.1":"1.0.3";
 await rm(root,{recursive:true,force:true});await cp("studio",root,{recursive:true});
+await buildStudioGlass(root,process.cwd());
 await cp("dist/assets/"+stable.build+"/vendor",root+"/vendor",{recursive:true});
 // Preserve the pinned upstream reader everywhere except this Studio worker.
 const pdfjsPackage=JSON.parse(await readFile("node_modules/pdfjs-dist/package.json","utf8")),workerPath=root+"/vendor/pdfjs/pdf.worker.mjs";
@@ -100,7 +102,7 @@ if(versionTemplate.split(versionToken).length!==2)throw Error("Expected exactly 
 await writeFile(versionPath,versionTemplate.replace(versionToken,version));
 const hash=createHash("sha256");for(const p of (await all(root)).sort()){hash.update(p);hash.update(await readFile(root+"/"+p));}hash.update(await readFile("scripts/build-studio.mjs"));hash.update(await readFile("src/sw.js"));if(wordRuntime)hash.update(await readFile("scripts/word-runtime-sw.js"));
 const id=hash.digest("hex").slice(0,20),asset="assets/"+id;await mkdir(root+"/"+asset,{recursive:true});
-for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-tables.mjs","word-tools.mjs","word-ui.mjs","word-runtime.mjs","word-package.mjs","word-audit.mjs","pdf-actualtext.mjs","number-audit.mjs","style.css","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
+for(const p of ["app.mjs","model.mjs","compose.mjs","edits.mjs","annotation.mjs","annotation-ui.mjs","document.mjs","ocr.mjs","security.mjs","security-core.mjs","security-worker.mjs","conversion-core.mjs","conversion.mjs","word-core.mjs","word-tables.mjs","word-tools.mjs","word-ui.mjs","word-runtime.mjs","word-package.mjs","word-audit.mjs","pdf-actualtext.mjs","number-audit.mjs","style.css","glass.css","glass","core.mjs","pdf.mjs","fonts.mjs","renderer.mjs","accent.mjs","vendor"])await rename(root+"/"+p,root+"/"+asset+"/"+p);
 for(const p of ["icon.svg","icon-180.png","icon-192.png","icon-512.png","icon-maskable-512.png"])await cp(root+"/"+p,root+"/"+asset+"/"+p);
 let html=await readFile(root+"/index.html","utf8");
 const boot=html.match(/<script>([\s\S]*?)<\/script>/)?.[1];if(!boot)throw Error("Missing early appearance bootstrap.");
@@ -108,7 +110,7 @@ const bootHash=createHash("sha256").update(boot).digest("base64");
 const upstreamPackage=clientWord?" https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz":"";
 const policy="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-"+bootHash+"'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:"+upstreamPackage+"; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
 html=html.replace('<meta charset="utf-8">','<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="referrer" content="no-referrer">');
-for(const p of ["./app.mjs","./style.css","./vendor/pdf-lib.min.js","./vendor/fontkit.umd.min.js","./icon.svg","./icon-180.png"])html=html.replace(p,"./"+asset+"/"+p.slice(2));await writeFile(root+"/index.html",html);
+for(const p of ["./app.mjs","./style.css","./glass.css","./vendor/pdf-lib.min.js","./vendor/fontkit.umd.min.js","./icon.svg","./icon-180.png"])html=html.replace(p,"./"+asset+"/"+p.slice(2));await writeFile(root+"/index.html",html);
 const manifest=JSON.parse(await readFile(root+"/manifest.webmanifest","utf8"));for(const i of manifest.icons)i.src="./"+asset+"/"+i.src.slice(2);await writeFile(root+"/manifest.webmanifest",JSON.stringify(manifest,null,2)+"\n");
 await writeFile(root+"/build-info.json",JSON.stringify({name:"Libellus Studio",version,build:id,engine:stable.version,qpdf:qpdfDir?"12.4.3":null,word:wordRuntime?.hash||null,wordDelivery:wordRuntime?.delivery||null},null,2)+"\n");
 const assets=["./",...(await all(root)).sort().filter(p=>p!==".nojekyll"&&p!=="sw.js"&&(!p.startsWith(asset+"/vendor/word/")||p.endsWith("/runtime.json"))).map(p=>"./"+p),"./release-manifest.json"];
