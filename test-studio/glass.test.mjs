@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -127,4 +127,23 @@ test('GlassSwap only accepts the actual public layout states',()=>{
  assert.equal(layoutLabelState('Vista simplificada','true'),'complete');assert.equal(layoutLabelState('Vista completa','false'),'simple');
  assert.equal(layoutLabelState('Vista completa','true'),null);assert.equal(layoutLabelState('Documento privado','false'),null);
  assert.deepEqual(glassSwapFrames(),[{opacity:.93,transform:'translateY(2px)'},{opacity:1,transform:'none'}]);
+});
+
+test('Native GlassInput reflection is bounded and limited to public Studio commands',()=>{
+ const accepted='#home input#search[type="search"],header select:is(#accent,#glassStyle):not([multiple]):not([size])';
+ const native={matches:s=>s===accepted,closest:()=>null};
+ assert.equal(isNativeGlassField(native),true);assert.equal(isNativeGlassField({...native,closest:()=>({})}),false);
+ assert.equal(isNativeGlassField({...native,matches:()=>false}),false);assert.equal(isNativeGlassField(null),false);
+ const r={left:10,top:20,width:200,height:40};
+ assert.deepEqual(fieldLightOffsets(r,10,20),{x:3,y:2});assert.deepEqual(fieldLightOffsets(r,210,60),{x:-3,y:-2});assert.deepEqual(fieldLightOffsets(r,110,40),{x:0,y:0});
+ for(const [x,y] of [[9,40],[211,40],[110,19],[110,61],[NaN,40],[110,Infinity]])assert.equal(fieldLightOffsets(r,x,y),null);
+ assert.equal(fieldLightOffsets({...r,width:0},10,40),null);assert.equal(fieldLightOffsets(null,10,20),null);
+});
+test('GlassSwitch position spring preserves the original 15/.7 profile',()=>{
+ assert.deepEqual(SWITCH_SPRING,{omega:15,zeta:.7});assert.equal(SWITCH_MS,650);
+ // Sample the closed-form step (same oscillator as the original engine).
+ const step=(s,target,{omega,zeta},dt)=>{const d=s.x-target,wd=omega*Math.sqrt(1-zeta*zeta),b=(s.v+zeta*omega*d)/wd,e=Math.exp(-zeta*omega*dt),c=Math.cos(wd*dt),sin=Math.sin(wd*dt),x=(d*c+b*sin)*e;s.x=target+x;s.v=e*wd*(b*c-d*sin)-zeta*omega*x;};
+ const values=switchCurve(step).slice(7,-1).split(',').map(Number);
+ assert.equal(values.length,34);assert.equal(values[0],0);assert.equal(values.at(-1),1);assert.ok(Math.max(...values)>1.04&&Math.max(...values)<1.05);assert.ok(Math.abs(values.at(-2)-1)<.01);
+ assert.match(read('studio/glass.css').toString(),/background-position 650ms var\(--studio-switch-spring/);
 });

@@ -19,6 +19,29 @@ const DISCLOSURES='#splitPanel,#interleavePanel,#numberPanel,#bookletPanel,#conv
 const EXCLUDED='#annotationStage,.document-stage,.page-card,#cropStage,#securityPanel,input[type="password"],canvas,iframe';
 const VARS=['--studio-rim-x','--studio-rim-y','--studio-rim-w','--studio-rim-h','--studio-rim-radius'];
 const GLEAM=['--studio-gleam-x','--studio-gleam-y'];
+const FIELD_GLEAM=['--studio-field-light-x','--studio-field-light-y'];
+// Public tool search and appearance only. Never read or light a filename,
+// security field, page editor, document text or annotation.
+const FIELD_TARGETS='#home input#search[type="search"],header select:is(#accent,#glassStyle):not([multiple]):not([size])';
+export function isNativeGlassField(node){
+ return Boolean(node?.matches?.(FIELD_TARGETS)&&!node.closest(EXCLUDED)&&!node.matches(':disabled,[aria-disabled="true"]'));
+}
+export function fieldLightOffsets(rect,x,y){
+  if(!rect||![rect.left,rect.top,rect.width,rect.height,x,y].every(Number.isFinite)||rect.width<2||rect.height<2||
+    x<rect.left||x>rect.left+rect.width||y<rect.top||y>rect.top+rect.height)return null;
+  return {x:3*(1-2*(x-rect.left)/rect.width),y:2*(1-2*(y-rect.top)/rect.height)};
+}
+// Switch upstream bd3f621, default knobBounce=.3. Use the same position
+// spring for the existing single painted knob; no new drag or click logic.
+export const SWITCH_SPRING=Object.freeze({omega:15,zeta:.7});
+export const SWITCH_MS=650;
+export function switchCurve(step,count=33){
+ const state={x:0,v:0},samples=[];
+ for(let i=0;i<count;i++){
+  samples.push(state.x.toFixed(5));step(state,1,SWITCH_SPRING,(SWITCH_MS/1000)/(count-1));
+ }
+ samples.push('1');return 'linear('+samples.join(',')+')';
+}
 export function studioSnapshot(theme,accent){
  function paint(ctx,box,reach=0){
   const w=box?.width,h=box?.height;
@@ -294,28 +317,40 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
    a.finished.catch(()=>{}).finally(()=>{if(animations.get(node)===a){animations.delete(node);delete node.dataset.studioMotion;}schedule();});
   }catch{}
  }
- function removeGleam(){if(gleamFrame)cancelAnimationFrame(gleamFrame);gleamFrame=0;point=null;if(gleam){restore(gleam.node,gleam.vars);delete gleam.node.dataset.studioGleam;gleam=null;}}
+ function removeGleam(){if(gleamFrame)cancelAnimationFrame(gleamFrame);gleamFrame=0;point=null;if(gleam){restore(gleam.node,gleam.vars);delete gleam.node.dataset.studioGleam;delete gleam.node.dataset.studioFieldGlint;gleam=null;}}
  function paintGleam(){
   gleamFrame=0;if(!moving()||!gleam||!point){removeGleam();return;}
   const r=rect(gleam.node);if(!r||gleam.node.dataset.scholaOpticsReady){removeGleam();return;}
+  if(gleam.field){
+   if(!isNativeGlassField(gleam.node)||doc.querySelector('dialog[open]')||doc.body.matches('.print-expanded,.annotation-expanded')){removeGleam();return;}
+   const light=fieldLightOffsets(r,point.x,point.y);
+   if(!light){removeGleam();return;}
+   gleam.node.style.setProperty(FIELD_GLEAM[0],light.x.toFixed(2)+'px');
+   gleam.node.style.setProperty(FIELD_GLEAM[1],light.y.toFixed(2)+'px');
+   gleam.node.dataset.studioFieldGlint='';return;
+  }
   const pct=v=>Math.min(100,Math.max(0,v)).toFixed(1)+'%';
   gleam.node.style.setProperty(GLEAM[0],pct((point.x-r.left)*100/r.width));gleam.node.style.setProperty(GLEAM[1],pct((point.y-r.top)*100/r.height));gleam.node.dataset.studioGleam='';
  }
  function follow(event){
   if(!moving()||!event.isPrimary||event.type!=='pointerdown'&&event.pointerType==='touch')return;
-  const node=event.target?.closest?.(BUTTONS);
-  if(!node||!rect(node)||node.closest(EXCLUDED)||node.dataset.scholaOpticsReady||node.matches(':disabled,[aria-disabled="true"]')){removeGleam();return;}
+  const field=event.target?.closest?.(FIELD_TARGETS),node=field||event.target?.closest?.(BUTTONS);
+  if(!node||!rect(node)||node.closest(EXCLUDED)||node.dataset.scholaOpticsReady||node.matches(':disabled,[aria-disabled="true"]')||field&&(!isNativeGlassField(field)||doc.querySelector('dialog[open]')||doc.body.matches('.print-expanded,.annotation-expanded'))){removeGleam();return;}
   if(event.type==='pointerdown'&&event.button!==0)return;
-  if(gleam?.node!==node){removeGleam();if(getComputedStyle(node).backgroundImage!=='none')return;gleam={node,vars:vars(node,GLEAM)};}
+  if(gleam?.node!==node||gleam?.field!==Boolean(field)){
+   removeGleam();if(!field&&getComputedStyle(node).backgroundImage!=='none')return;
+   gleam={node,field:Boolean(field),vars:vars(node,field?FIELD_GLEAM:GLEAM)};
+  }
   point={x:event.clientX,y:event.clientY};if(!gleamFrame)gleamFrame=requestAnimationFrame(paintGleam);
  }
  function leave(event){if(!gleam)return;if(event.type==='pointerout'&&event.relatedTarget instanceof Node&&gleam.node.contains(event.relatedTarget))return;if(event.type==='pointerup'&&event.pointerType==='mouse')return;removeGleam();}
  function loadEngine(){if(!enginePromise)enginePromise=import('./engine.js').then(api=>{engine=api;schedule();return api;},()=>null);}
  function springVariables(){
   if(!engine||curves)return;
-  curves=vars(root,['--studio-press-spring']);
-  const curve=springCurve(engine.stepSpring,engine.SPRINGS.press);
+  curves=vars(root,['--studio-press-spring','--studio-switch-spring']);
+  const curve=springCurve(engine.stepSpring,engine.SPRINGS.press),knob=switchCurve(engine.stepSpring);
   if(CSS.supports('transition-timing-function',curve))root.style.setProperty('--studio-press-spring',curve);
+  if(CSS.supports('transition-timing-function',knob))root.style.setProperty('--studio-switch-spring',knob);
  }
  function render(){
   frame=0;if(disposed)return;
@@ -326,7 +361,8 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   }
   if(disclosure&&!disclosure.node.isConnected)stopDisclosure();
   const key=theme()+'|'+accent(),changed=Boolean(appearanceKey&&appearanceKey!==key);
-  if(changed){stopSwap();localSweep();}
+  if(changed){if(gleam?.field)removeGleam();stopSwap();localSweep();}
+  if(gleam?.field&&(!rect(gleam.node)||!isNativeGlassField(gleam.node)||doc.querySelector('dialog[open]')||doc.body.matches('.print-expanded,.annotation-expanded')))removeGleam();
   appearanceKey=key;
   if(!motionAllowed()){stopSwap();stopSweep();}
   refreshLayout(!changed);
@@ -375,8 +411,10 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  doc.addEventListener('focusin',interrupt,{signal,capture:true});doc.addEventListener('focusout',schedule,{signal,capture:true});doc.addEventListener('pointerdown',interrupt,{signal,capture:true,passive:true});
  for(const type of ['pointerover','pointermove','pointerdown'])doc.addEventListener(type,follow,{signal,capture:true,passive:true});
  for(const type of ['pointerout','pointerup','pointercancel'])doc.addEventListener(type,leave,{signal,capture:true,passive:true});
- window.addEventListener('resize',()=>{stopSwap();stopSweep();stopDisclosure();for(const item of rims.values())item.animation?.cancel();schedule();},{signal,passive:true});
- window.addEventListener('scroll',()=>{stopSwap();stopSweep();schedule();},{signal,passive:true});
+ doc.addEventListener('change',event=>{if(gleam?.field&&gleam.node===event.target)removeGleam();},{signal,capture:true});
+ doc.addEventListener('scroll',()=>{if(gleam?.field)removeGleam();},{signal,capture:true,passive:true});
+ window.addEventListener('resize',()=>{if(gleam?.field)removeGleam();stopSwap();stopSweep();stopDisclosure();for(const item of rims.values())item.animation?.cancel();schedule();},{signal,passive:true});
+ window.addEventListener('scroll',()=>{if(gleam?.field)removeGleam();stopSwap();stopSweep();schedule();},{signal,passive:true});
  window.addEventListener('blur',()=>{stopSwap();stopSweep();removeGleam();},{signal});doc.addEventListener('visibilitychange',schedule,{signal});
  window.addEventListener('storage',event=>{if(event.key===key){try{choice=readStyle(localStorage,key);}catch{}schedule();}},{signal});
  window.addEventListener('pagehide',()=>{stopOptics();cancelAll();clearRims();removeGleam();},{signal});

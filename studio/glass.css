@@ -5,8 +5,9 @@
  html[data-studio-style="glass"]{
   --st-rim:var(--line);--st-rim:color-mix(in srgb,var(--accent) 25%,var(--line));
   --st-shine:rgb(255 255 255 / .70);--st-gloss:rgb(255 255 255 / .19);--st-depth:rgb(38 32 34 / .15);
+  --st-field-hairline:rgb(0 0 0 / .13);--st-field-face-light:rgb(255 255 255 / .25);--st-field-rim-light:rgb(255 255 255 / .75);
  }
- html[data-theme="dark"][data-studio-style="glass"]{--st-shine:rgb(255 255 255 / .20);--st-gloss:rgb(255 255 255 / .10);--st-depth:rgb(0 0 0 / .35)}
+ html[data-theme="dark"][data-studio-style="glass"]{--st-shine:rgb(255 255 255 / .20);--st-gloss:rgb(255 255 255 / .10);--st-depth:rgb(0 0 0 / .35);--st-field-hairline:rgb(255 255 255 / .13);--st-field-face-light:rgb(255 255 255 / .075);--st-field-rim-light:rgb(255 255 255 / .24)}
  html[data-studio-style="glass"] #home .tool{
   border-radius:18px;border-color:var(--st-rim);
   box-shadow:inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 16.5px 36px rgb(0 0 0 / .08),0 26.4px 55.9px rgb(0 0 0 / .08);
@@ -34,6 +35,15 @@
  }
  html[data-studio-style="glass"] #search{border-radius:12px;box-shadow:inset 0 1px 3px var(--st-depth)}
  html[data-studio-style="glass"] :is(select,#search):focus{box-shadow:inset 0 1px 1px var(--st-shine),0 0 0 3px var(--st-rim)}
+ /* GlassInput / GlassSearch fallback: keep native ink, caret, arrow and
+    clear button. Only the border reflection follows pointer geometry. */
+ html[data-studio-style="glass"] :is(#home input#search[type="search"],header select:is(#accent,#glassStyle):not([multiple]):not([size])){
+  transition:none;
+  box-shadow:inset 0 0 0 .85px var(--st-field-hairline),var(--st-field-light,inset 0 0 0 transparent),inset 0 1px 3px var(--st-depth),inset 0 -1px 0 var(--st-field-face-light),0 2px 6px var(--st-depth)!important;
+ }
+ html[data-studio-style="glass"] :is(#home input#search[type="search"],header select:is(#accent,#glassStyle):not([multiple]):not([size])):focus{
+  box-shadow:inset 0 0 0 .85px var(--st-field-hairline),var(--st-field-light,inset 0 0 0 transparent),inset 0 1px 1px var(--st-field-face-light),0 0 0 3px var(--st-rim)!important;
+ }
  /* The original control uses one radial-gradient knob. Animate that same
     background layer instead of adding a second thumb or another input. */
  html[data-studio-style="glass"] #workspace label.check:not(.ocr-languages .check)>input[type="checkbox"][role="switch"],
@@ -89,10 +99,13 @@
   }
   html[data-studio-style="glass"] #workspace label.check:not(.ocr-languages .check)>input[type="checkbox"][role="switch"],
   html[data-studio-style="glass"] #wordWorkspace .word-switch input[type="checkbox"][role="switch"]{
-   transition:background-position .34s var(--studio-press-spring,cubic-bezier(.2,.8,.2,1.15)),background-color .2s ease;
+   transition:background-position 650ms var(--studio-switch-spring,cubic-bezier(.2,.8,.2,1.08)),background-color .2s ease;
   }
   html[data-studio-style="glass"] :is(select,#search){outline-offset:0;transition:outline-offset .34s var(--studio-press-spring,ease)}
   html[data-studio-style="glass"] :is(select,#search):focus{outline-offset:3px}
+  html[data-studio-style="glass"] :is(#home input#search[type="search"],header select:is(#accent,#glassStyle):not([multiple]):not([size]))[data-studio-field-glint]{
+   --st-field-light:inset var(--studio-field-light-x,0px) var(--studio-field-light-y,0px) 2px -1px var(--st-field-rim-light);
+  }
  }
 
  @supports selector(details::details-content) and (interpolate-size:allow-keywords) and (transition-behavior:allow-discrete){
