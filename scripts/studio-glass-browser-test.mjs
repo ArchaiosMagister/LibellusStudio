@@ -77,7 +77,7 @@ export async function testStudioGlass({browser,url,file,name}){
     button.click();const after=button.getBoundingClientRect();
     return {idle,unrelated,repeat,pressed:pressed.hx>initial.hx+.3,held:Math.abs(pressed.hx-retained.hx)<.01,settled:Math.abs(rest.hx-initial.hx)<.01,fixed:rect.x===after.x&&rect.y===after.y&&rect.width===after.width&&rect.height===after.height,native:clicks===1&&button.textContent==='Óptica'};
    }finally{session.dispose();button.remove();}
-  },new URL('./glass/surface.js',page.url()).href);
+  },await page.locator('link[rel="stylesheet"][href$="/glass.css"]').evaluate(link=>new URL('glass/surface.js',link.href).href));
   assert.deepEqual(nativePressAudit,{idle:true,unrelated:true,repeat:true,pressed:true,held:true,settled:true,fixed:true,native:true});
   await capture('home-dark-tablet');
   await page.setViewportSize({width:320,height:780});
