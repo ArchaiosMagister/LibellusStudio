@@ -220,7 +220,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  }
  function animatePopup(node){
   stopPopup();
-  if(!motionAllowed()||!engine?.MORPH||!node.matches(POPUP_TARGETS)||!node.open||node.closest(EXCLUDED)||node.querySelector(EXCLUDED)||
+  if(!motionAllowed()||!engine?.MORPH||!node.matches(POPUP_TARGETS)||!node.open||node.closest(EXCLUDED)||node.querySelector('#annotationStage,.document-stage,.page-card,#cropStage,#securityPanel,input[type="password"],canvas:not([data-schola-optics-canvas]),iframe')||
    animations.size+(swap?1:0)>=MAX_MOTIONS||node.scrollTop!==0)return false;
   const summary=node.querySelector(':scope > summary'),p=rect(node),a=rect(summary);
   if(!p||!a||p.width>1000||p.height>720||p.width*p.height>300000||
