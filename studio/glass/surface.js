@@ -34,6 +34,35 @@ export function readCardCorners(css,width,height,fallback=0){
     return Math.max(0,Math.min(limit,x===null||y===null?fallback:Math.min(x,y)));
   });
 }
+// Native press/hover without redundant GPU wakes. The same pointer ownership
+// policy was qualified in Syntaxis bcc5067; no PULL or custom click here.
+export function bindNativePress(host,owner,{signal,disabled,update,wake}){
+  let hovered=false,pressedId=null;
+  const notify=()=>{update(hovered,pressedId!==null);wake();};
+  const release=id=>{
+    if(pressedId===null||id!==undefined&&id!==pressedId)return false;
+    pressedId=null;return true;
+  };
+  host.addEventListener('pointerenter',event=>{
+    const next=event.pointerType==='mouse'&&!disabled();
+    if(next!==hovered){hovered=next;notify();}
+  },{signal});
+  host.addEventListener('pointerdown',event=>{
+    if(!event.isPrimary||event.button!==0||disabled()||pressedId!==null)return;
+    pressedId=event.pointerId;notify();
+  },{signal,passive:true});
+  host.addEventListener('pointerleave',event=>{
+    const changed=hovered;hovered=false;
+    const released=release(event.pointerId);
+    if(changed||released)notify();
+  },{signal});
+  for(const type of ['pointerup','pointercancel','blur'])owner.addEventListener(type,event=>{
+    const released=release(type==='blur'?undefined:event.pointerId);
+    const lostHover=type==='blur'&&hovered;if(lostHover)hovered=false;
+    if(released||lostHover)notify();
+  },{signal,passive:true});
+}
+
 export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
   const root=host.ownerDocument.documentElement;
   const {action=false,onFailure=()=>{},onReady=()=>{},captureRoot=host.ownerDocument.body,
@@ -232,14 +261,10 @@ export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
   ro.observe(host);io.observe(host);
   mo.observe(host,{subtree:tabs,attributes:true,attributeFilter:['aria-selected','aria-pressed','aria-checked','disabled','aria-disabled','data-update-state'],childList:true});
   // Se conservan las acciones, el foco, el teclado y el área táctil nativos.
-  if(button){
-    const disabled=()=>host.matches(':disabled,[aria-disabled="true"]');
-    host.addEventListener('pointerenter',e=>{hovered=e.pointerType==='mouse'&&!disabled();engine.wake();},{signal});
-    host.addEventListener('pointerdown',()=>{pressed=!disabled();engine.wake();},{signal});
-    const release=()=>{pressed=false;engine.wake();};
-    host.addEventListener('pointerleave',()=>{hovered=false;release();},{signal});
-    for(const type of ['pointerup','pointercancel','blur'])window.addEventListener(type,release,{signal});
-  }
+  if(button)bindNativePress(host,window,{
+    signal,disabled:()=>host.matches(':disabled,[aria-disabled="true"]'),
+    update:(h,p)=>{hovered=h;pressed=p;},wake:()=>engine.wake()
+  });
   window.addEventListener('scroll',repaint,{signal,passive:true,capture:true});
   measureTabs(true);
   engine.add(view);
