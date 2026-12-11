@@ -105,8 +105,30 @@ export async function testStudioGlass({browser,url,file,name}){
   assert.equal((await PDFDocument.load(Uint8Array.from(result))).getPageCount(),3);
   assert.equal(await page.locator('.page-card').count(),3);
   await capture('organize-export');
+
+  const disclosureTest=page.locator('#exportHelp'),summary=disclosureTest.locator(':scope > summary');
+  await summary.scrollIntoViewIfNeeded();
+  await page.evaluate(selector=>{
+   const details=document.querySelector(selector);
+   const audit={native:false,fallback:false};
+   window.__disclosureAudit=audit;
+   const read=()=>{audit.native||=details.dataset.studioDisclosure==='native';audit.fallback||=Boolean(details.querySelector('[data-studio-motion="accordion"]'));};
+   const observer=new MutationObserver(read);observer.observe(details,{subtree:true,attributes:true,attributeFilter:['data-studio-disclosure','data-studio-motion']});read();
+   window.__stopDisclosureAudit=()=>observer.disconnect();
+  },'#exportHelp');
+  if(await disclosureTest.evaluate(n=>n.open))await summary.click();
+  await summary.click();
+  assert.equal(await disclosureTest.evaluate(n=>n.open),true);
+  await page.waitForFunction(()=>window.__disclosureAudit.native||window.__disclosureAudit.fallback);
+  const state=await page.evaluate(()=>({...window.__disclosureAudit,supports:CSS.supports('selector(details::details-content)')&&CSS.supports('interpolate-size','allow-keywords')&&CSS.supports('transition-behavior','allow-discrete')}));
+  assert.equal(state.supports?state.native:state.fallback,true,JSON.stringify(state));
+  await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure')&&!document.querySelector(selector+' [data-studio-motion]'),'#exportHelp');
+  await capture('export-help');
+  await summary.press('Enter');assert.equal(await disclosureTest.evaluate(n=>n.open),false);
+  await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure'),'#exportHelp');
+  await page.evaluate(()=>{window.__stopDisclosureAudit();delete window.__stopDisclosureAudit;delete window.__disclosureAudit;});
   await picker.selectOption('classic');
-  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).

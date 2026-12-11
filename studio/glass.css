@@ -85,6 +85,16 @@
   html[data-studio-style="glass"] :is(select,#search){outline-offset:0;transition:outline-offset .34s var(--studio-press-spring,ease)}
   html[data-studio-style="glass"] :is(select,#search):focus{outline-offset:3px}
  }
+
+ @supports selector(details::details-content) and (interpolate-size:allow-keywords) and (transition-behavior:allow-discrete){
+  @media(prefers-reduced-motion:no-preference){
+   html[data-studio-style="glass"] details[data-studio-disclosure="native"]::details-content{
+    interpolate-size:allow-keywords;block-size:0;overflow:clip;
+    transition:block-size 650ms var(--studio-disclosure-easing,cubic-bezier(.2,.8,.2,1)),content-visibility 650ms allow-discrete;
+   }
+   html[data-studio-style="glass"] details[data-studio-disclosure="native"][open]::details-content{block-size:auto}
+  }
+ }
  @media(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
   [data-schola-optics-canvas]{display:none!important}
  }

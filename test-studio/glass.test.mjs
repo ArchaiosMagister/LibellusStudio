@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -74,4 +74,19 @@ assert.deepEqual(parseComputedColor('rgb(100% 0% 50% / 50%)'),[255,0,127.5,.5]);
 assert.equal(parseComputedColor('color(display-p3 1 0 0)'),null);
 assert.equal(parseComputedColor('rgb(0 0 0 / 2)'),null);
 
+});
+
+
+test('Native read-only accordion uses the measured GlassAccordion spring',()=>{
+ assert.equal(DISCLOSURE_SPRING.omega,Math.sqrt(300));
+ assert.equal(DISCLOSURE_SPRING.zeta,20/(2*Math.sqrt(300)));
+ assert.deepEqual(TOAST_ARRIVE,{omega:16,zeta:.6});
+ const node={matches:s=>s==='details',querySelector:()=>null};
+ assert.equal(readOnlyDisclosure(node),true);assert.equal(readOnlyDisclosure({...node,querySelector:()=>({})}),false);
+ assert.equal(readOnlyDisclosure({...node,matches:()=>false}),false);assert.equal(readOnlyDisclosure(null),false);
+ let ticks=0;const curve=disclosureCurve((state,target,spring,dt)=>{assert.equal(spring,DISCLOSURE_SPRING);assert.ok(dt>0);state.x=++ticks===1?-.3:1.6},4);
+ assert.equal(curve,'linear(0.00000,0.00000,1.11000,1.11000,1)');
+ const css=read('studio/glass.css').toString();
+ assert.ok(css.includes('details[data-studio-disclosure="native"]::details-content'));
+ assert.ok(css.includes('interpolate-size:allow-keywords'));
 });
