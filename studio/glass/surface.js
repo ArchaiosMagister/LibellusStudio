@@ -20,6 +20,20 @@ export function glassCardMaterial(dark=false){
       frost:dark?.62:.85,blur:3,blurMix:1}
   };
 }
+// GlassLens accepts circular corners. Preserve each CSS pixel radius;
+ // for elliptical/percentage corners use the smaller resolved axis.
+export function readCardCorners(css,width,height,fallback=0){
+  const limit=Math.min(width,height)/2;
+  const length=(value,size)=>{
+    const m=/^(\d+(?:\.\d+)?)(px|%)$/.exec(value);
+    return m?Number(m[1])*(m[2]==='%'?size/100:1):null;
+  };
+  return ['borderTopLeftRadius','borderTopRightRadius','borderBottomRightRadius','borderBottomLeftRadius'].map(key=>{
+    const values=String(css[key]||'').trim().split(/\s+/);
+    const x=length(values[0],width),y=length(values[1]??values[0],height);
+    return Math.max(0,Math.min(limit,x===null||y===null?fallback:Math.min(x,y)));
+  });
+}
 export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
   const root=host.ownerDocument.documentElement;
   const {action=false,onFailure=()=>{},onReady=()=>{},captureRoot=host.ownerDocument.body,
@@ -149,11 +163,7 @@ export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
       const box=pageBox(rect,padX,padY,width,height);
       const radius=tabs||button?999:Math.min(h/2,parseFloat(computed.borderTopLeftRadius)||24);
       const material=card?glassCardMaterial(dark):null;
-      const corners=card?['borderTopLeftRadius','borderTopRightRadius','borderBottomRightRadius','borderBottomLeftRadius'].map(key=>{
-        const value=computed[key];
-        if(!/^\\d+(?:\\.\\d+)?px$/.test(value))return radius;
-        return Math.min(w/2,h/2,parseFloat(value));
-      }):undefined;
+      const corners=card?readCardCorners(computed,w,h,radius):undefined;
       const bevel=lerp(DESIGN_HEIGHT*.42,62,pc);
       return {
         left:-padX-host.clientLeft,top:-padY-host.clientTop,width,height,unit,

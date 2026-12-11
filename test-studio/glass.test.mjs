@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
-import {glassCardMaterial} from '../studio/glass/surface.js';
+import {glassCardMaterial,readCardCorners} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
  const lock=JSON.parse(read('vendor/liquid-glass/upstream.json'));
@@ -59,4 +59,11 @@ test('GlassCard material is radial, bounded and stationary in both themes',()=>{
  assert.equal(l.borderAlpha,0);assert.equal(d.borderAlpha,.45);
  assert.deepEqual(d.outline,{color:[0,0,0],alpha:.17,width:.1});
  assert.match(read('studio/glass/studio.js').toString(),/cardMaterial:kind==='panel'/);
+});
+
+test('native card corner radii retain order, zero and bounded geometry',()=>{
+ const css={borderTopLeftRadius:'12px',borderTopRightRadius:'20px',borderBottomRightRadius:'24px',borderBottomLeftRadius:'16px'};
+ assert.deepEqual(readCardCorners(css,240,120,12),[12,20,24,16]);
+ assert.deepEqual(readCardCorners({...css,borderTopLeftRadius:'0px',borderTopRightRadius:'80px',borderBottomRightRadius:'50%',borderBottomLeftRadius:'30px 8px'},240,120,12),[0,60,60,8]);
+ assert.deepEqual(readCardCorners({},240,120,10),[10,10,10,10]);
 });

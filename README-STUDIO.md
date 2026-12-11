@@ -87,3 +87,6 @@ CI 48625918314: Chromium superó toda la prueba de Cristal, incluido PDF offline
 ### Cristal: material radial de las tarjetas de herramientas
 
 La portada usa el perfil radial de GlassCard del renderer MIT ya incorporado: curva 12, profundidad .7, radial .065, saturación 1.5, 3 px de desenfoque, tinte .85/.62 y línea oscura interior. Solo dos tarjetas visibles como máximo; no modifica ni captura PDF/DOCX, miniaturas, páginas, edición o exportación. La textura continúa siendo procedural y mantiene el límite de contraste. Las sombras CSS reproducen el perfil original en claro y se adaptan al fondo OLED en oscuro. Se añaden pruebas numéricas y de píxeles de tarjetas reales en navegadores. Pendiente CI completa antes de integrar.
+
+
+Afinado de geometría: la prueba de Chromium detectó que el patrón de lectura de radios CSS de la candidata anterior tenía escapes duplicados. Se corrige con un lector de cuatro esquinas, que conserva cero, radios en px y aproxima porcentajes/elipses al menor eje circular del shader, acotado a la mitad de la dimensión menor. Se mantienen los fondos, contraste, perfil radial y geometría nativa; pruebas unitarias adicionales. El test de navegador de Schola conserva la comprobación exacta [12,20,24,16].
