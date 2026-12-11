@@ -30,7 +30,11 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.locator('#search').fill('Dividir');
   assert.equal(await page.locator('[data-tool="split"]').isVisible(),true);
   assert.equal(await page.locator('[data-tool="organize"]').isVisible(),false);
+  // Focus deliberately suspends the GPU. Its resume on focusout is scheduled
+  // on the next animation frame, not synchronously inside HTMLElement.blur().
+  await page.waitForFunction(()=>document.activeElement?.id==='search'&&document.documentElement.dataset.studioOptics==='suspended'&&!document.querySelector('[data-schola-optics-canvas]'));
   await page.locator('#search').fill('');await page.locator('#search').blur();
+  await page.waitForFunction(engine=>document.activeElement?.id!=='search'&&(engine==='Chromium'?document.documentElement.dataset.studioOptics==='webgl':['webgl','fallback'].includes(document.documentElement.dataset.studioOptics)),name,{timeout:30000});
   if(name==='Chromium')assert.equal(await page.locator('html').getAttribute('data-studio-optics'),'webgl');
   const optical=await page.locator('html').getAttribute('data-studio-optics')==='webgl';
   if(optical){
