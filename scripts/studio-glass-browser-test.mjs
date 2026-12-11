@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
 import {PDFDocument} from 'pdf-lib';
 
 // Separate page; leave all existing document, update and annotation regressions intact.
 export async function testStudioGlass({browser,url,file,name}){
  const context=await browser.newContext({viewport:{width:820,height:1180},colorScheme:'dark'});
  const page=await context.newPage(),errors=[];page.on('pageerror',err=>errors.push(err.message));
+ await mkdir('.qa-studio/ui',{recursive:true});
+ const capture=async label=>{
+  assert.equal(await page.locator('html').getAttribute('data-studio-style'),'glass');
+  await page.screenshot({path:'.qa-studio/ui/'+name+'-cristal-'+label+'.png',animations:'disabled'});
+ };
  try{
   await page.goto(url);await page.waitForFunction(()=>document.documentElement.dataset.studioStyle==='classic');
   const picker=page.locator('#glassStyle');
@@ -32,11 +38,13 @@ export async function testStudioGlass({browser,url,file,name}){
    const pixels=await page.locator('#theme > canvas').evaluate(canvas=>canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12));
    assert.ok(pixels);
   }
+  await capture('home-dark-tablet');
   await page.setViewportSize({width:320,height:780});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'glass header at 320px');
   await page.locator('#accent').selectOption('blue');
   await page.locator('#theme').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  await capture('home-blue-phone');
   await page.setViewportSize({width:820,height:1180});
   // Check an existing native radio group: the hidden select must remain
   // authoritative and keyboard navigation must update aria-checked.
@@ -64,9 +72,10 @@ export async function testStudioGlass({browser,url,file,name}){
    if(!ring||!selected)return false;
    const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();return Math.abs(a.width-b.width)<1&&Math.abs(a.left-b.left)<2&&Math.abs(a.top-b.top)<2;
   });
-  await settled();
+  await settled();await capture('split-blue-tablet');
   await page.setViewportSize({width:320,height:780});await group.scrollIntoViewIfNeeded();await settled();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'clipped selection at 320px');
+  await capture('split-blue-phone');
   await page.setViewportSize({width:820,height:1180});
   await page.locator('#homeButton').click();
   await page.locator('[data-tool="organize"]').click();
@@ -79,6 +88,7 @@ export async function testStudioGlass({browser,url,file,name}){
   const result=await page.locator('#downloads a[download]').first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())));
   assert.equal((await PDFDocument.load(Uint8Array.from(result))).getPageCount(),3);
   assert.equal(await page.locator('.page-card').count(),3);
+  await capture('organize-export');
   await picker.selectOption('classic');
   await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam]'));
   await picker.selectOption('glass');
