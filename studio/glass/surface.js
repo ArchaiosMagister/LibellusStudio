@@ -7,11 +7,38 @@ export function fitsGlassTexture(width,height,dpr=1){
   const w=Math.ceil(width*scale),h=Math.ceil(height*scale);
   return w>=2&&h>=2&&w<=4096&&h<=4096&&w*h<=6500000;
 }
+// GlassCard of the pinned MIT upstream: a stationary, frosted radial
+// lens, not a swollen button. Native CSS ink/fill stay in the host app.
+// See src/components/liquid-glass/glass-card.tsx at bd3f621.
+export function glassCardMaterial(dark=false){
+  return {
+    strength:1e-4,shadow:0,cursorLight:false,pointerLight:false,
+    borderAlpha:dark?.45:0,borderWidth:.95,
+    outline:dark?{color:[0,0,0],alpha:.17,width:.1}:undefined,
+    tune:{bendCurve:12,bendDepth:.7,saturation:1.5,frostEdge:1},
+    refraction:{radial:.065,refract:44,magnify:0,dispersion:0,blurCenter:.35,blurEdge:2.2,
+      frost:dark?.62:.85,blur:3,blurMix:1}
+  };
+}
+// GlassLens accepts circular corners. Preserve each CSS pixel radius;
+ // for elliptical/percentage corners use the smaller resolved axis.
+export function readCardCorners(css,width,height,fallback=0){
+  const limit=Math.min(width,height)/2;
+  const length=(value,size)=>{
+    const m=/^(\d+(?:\.\d+)?)(px|%)$/.exec(value);
+    return m?Number(m[1])*(m[2]==='%'?size/100:1):null;
+  };
+  return ['borderTopLeftRadius','borderTopRightRadius','borderBottomRightRadius','borderBottomLeftRadius'].map(key=>{
+    const values=String(css[key]||'').trim().split(/\s+/);
+    const x=length(values[0],width),y=length(values[1]??values[0],height);
+    return Math.max(0,Math.min(limit,x===null||y===null?fallback:Math.min(x,y)));
+  });
+}
 export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
   const root=host.ownerDocument.documentElement;
   const {action=false,onFailure=()=>{},onReady=()=>{},captureRoot=host.ownerDocument.body,
     theme=()=>root.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'),
-    palette={}}=options;
+    palette={},cardMaterial=false}=options;
   const {stepSpring,SPRINGS,clamp,lerp,smooth,DESIGN_HEIGHT,surfaceColorOf,rgbCss}=api;
   const {drawDom,drawAround}=snapshot;
   const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
@@ -24,6 +51,7 @@ export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
   host.dataset.scholaOpticsHost=kind;
   host.prepend(canvas);
   const filters=kind==='filters',accordion=kind==='accordion',tabs=kind==='tabs'||filters,button=kind==='button'||kind==='button-group',toast=kind==='toast',panel=kind==='panel'||toast||accordion,clear=kind==='navigation'||kind==='control'||panel;
+  const card=cardMaterial&&kind==='panel';
   let hovered=false,pressed=false,disposed=false,ready=false,w=host.offsetWidth,h=host.offsetHeight,selection=null,pulse=0;
   let phase=host.dataset.updateState;
   const press={x:0,v:0},sx={x:0,v:0},sy={x:0,v:0};
@@ -110,7 +138,7 @@ export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
       // Reservar sombra y elasticidad sin producir scroll horizontal a 320 px.
       const padX=Math.max(0,Math.min(14,Math.floor(rect.left),Math.floor(innerWidth-rect.right)));
       const padY=Math.max(0,Math.min(12,Math.floor(rect.top+scrollY)));
-      const width=w+2*padX,height=h+padY+Math.max(14,Math.min(36,h*.65));
+      const width=w+2*padX,height=h+padY+(card?padY:Math.max(14,Math.min(36,h*.65)));
       const pc=clamp(press.x);
       let cx=w/2,cy=h/2,hx=w/2,hy=h/2;
       if(tabs){[cx,cy,hx,hy]=travel.map(s=>s.x);}
@@ -134,16 +162,20 @@ export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
         computed.getPropertyValue('--head-ink').trim()||accent:accent;
       const box=pageBox(rect,padX,padY,width,height);
       const radius=tabs||button?999:Math.min(h/2,parseFloat(computed.borderTopLeftRadius)||24);
+      const material=card?glassCardMaterial(dark):null;
+      const corners=card?readCardCorners(computed,w,h,radius):undefined;
       const bevel=lerp(DESIGN_HEIGHT*.42,62,pc);
       return {
         left:-padX-host.clientLeft,top:-padY-host.clientTop,width,height,unit,
-        cx:padX+cx,cy:padY+cy,hx,hy,radius,bodyX:-pull/2,droplet,
+        cx:padX+cx,cy:padY+cy,hx,hy,radius,corners,bodyX:-pull/2,droplet,
         bevel:Math.min(bevel,radius/unit*1.2),shadow:.12*lerp(.55,1,pc),
         shadowSoftness:34*lerp(.6,1,pc),shadowOffset:22*lerp(.5,1,pc),
         strength:1,color:color(tint),surface,edgeClear:.2,cursorLight:true,
         border:color(dark?(palette.darkBorder||'#e8d58d'):(palette.lightBorder||'#756019')),borderAlpha:clear?.18:.12,borderWidth:1,
+        ...(material?{strength:material.strength,shadow:material.shadow,cursorLight:material.cursorLight,pointerLight:material.pointerLight,
+          border:[1,1,1],borderAlpha:material.borderAlpha,borderWidth:material.borderWidth,outline:material.outline,tune:material.tune}:{}),
         screenX:rect.left+cx,screenY:rect.top+cy,scale:toast?Math.max(.5,rect.width/w):1,
-        reflection:{
+        reflection:card?undefined:{
           height:tabs?target[3]*2:Math.min(h,56),
           paint(around,reach){
             try{drawAround(around,captureRoot,box,reach,{skip,onStale:repaint});}
@@ -172,7 +204,8 @@ export function mountGlassSurface(host,kind,engine,api,snapshot,options={}){
           },
           refract:lerp(44,37,pc),magnify:0,dispersion:.12,blurCenter:.35,blurEdge:2.2,
           frost:accordion?.89:panel?(dark?.94:.92):clear?(dark?.72:.52):tabs&&traveling?.35:.93,
-          blur:accordion?10.25:panel?3:clear?1.5:0
+          blur:accordion?10.25:panel?3:clear?1.5:0,
+          ...(material?material.refraction:{})
         }
       };
     },

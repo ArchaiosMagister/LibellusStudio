@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {glassCardMaterial,readCardCorners} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
  const lock=JSON.parse(read('vendor/liquid-glass/upstream.json'));
@@ -44,4 +45,33 @@ test('material procedural sin leer páginas o documentos, contraste y límites',
  assert.doesNotMatch(css,/background:transparent!important/);
  assert.match(css,/contain:paint;pointer-events:none/);
  assert.match(css,/background-position:right center/);
+});
+
+test('GlassCard material is radial, bounded and stationary in both themes',()=>{
+ const l=glassCardMaterial(),d=glassCardMaterial(true);
+ for(const m of [l,d]){
+  assert.equal(m.refraction.radial,.065);assert.equal(m.refraction.blur,3);
+  assert.equal(m.refraction.dispersion,0);assert.equal(m.refraction.blurMix,1);
+  assert.deepEqual(m.tune,{bendCurve:12,bendDepth:.7,saturation:1.5,frostEdge:1});
+  assert.equal(m.cursorLight,false);assert.equal(m.pointerLight,false);assert.equal(m.shadow,0);
+ }
+ assert.equal(l.refraction.frost,.85);assert.equal(d.refraction.frost,.62);
+ assert.equal(l.borderAlpha,0);assert.equal(d.borderAlpha,.45);
+ assert.deepEqual(d.outline,{color:[0,0,0],alpha:.17,width:.1});
+ assert.match(read('studio/glass/studio.js').toString(),/cardMaterial:kind==='panel'/);
+});
+
+test('native card corner radii retain order, zero and bounded geometry',()=>{
+ const css={borderTopLeftRadius:'12px',borderTopRightRadius:'20px',borderBottomRightRadius:'24px',borderBottomLeftRadius:'16px'};
+ assert.deepEqual(readCardCorners(css,240,120,12),[12,20,24,16]);
+ assert.deepEqual(readCardCorners({...css,borderTopLeftRadius:'0px',borderTopRightRadius:'80px',borderBottomRightRadius:'50%',borderBottomLeftRadius:'30px 8px'},240,120,12),[0,60,60,8]);
+ assert.deepEqual(readCardCorners({},240,120,10),[10,10,10,10]);
+});
+
+test('CSSOM RGB and sRGB colors retain the contrast calculation',()=>{
+assert.deepEqual(parseComputedColor('color(srgb 0.2 0.4 0.6 / 1)'),[51,102,153,1]);
+assert.deepEqual(parseComputedColor('rgb(100% 0% 50% / 50%)'),[255,0,127.5,.5]);
+assert.equal(parseComputedColor('color(display-p3 1 0 0)'),null);
+assert.equal(parseComputedColor('rgb(0 0 0 / 2)'),null);
+
 });
