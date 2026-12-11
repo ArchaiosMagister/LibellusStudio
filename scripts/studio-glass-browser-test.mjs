@@ -37,6 +37,10 @@ export async function testStudioGlass({browser,url,file,name}){
    await page.waitForFunction(()=>document.querySelector('#theme').dataset.scholaOpticsReady==='surface');
    const pixels=await page.locator('#theme > canvas').evaluate(canvas=>canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12));
    assert.ok(pixels);
+   // Home-only GlassCard lens: real shader, native tool labels, no document data.
+   await page.waitForFunction(()=>[...document.querySelectorAll('#home .tool > canvas[data-schola-optics-canvas]')].some(c=>c.parentElement.dataset.scholaOpticsReady==='surface'&&c.width>2&&c.height>2&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>12)),null,{timeout:20000});
+   assert.ok(await page.locator('#home .tool[data-schola-optics-ready="surface"]').count()<=2);
+   assert.equal(await page.locator('#home .tool').first().getByText('Organizar y unir',{exact:true}).count(),1);
   }
   await capture('home-dark-tablet');
   await page.setViewportSize({width:320,height:780});

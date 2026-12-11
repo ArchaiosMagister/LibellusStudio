@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {glassCardMaterial} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
  const lock=JSON.parse(read('vendor/liquid-glass/upstream.json'));
@@ -44,4 +45,18 @@ test('material procedural sin leer páginas o documentos, contraste y límites',
  assert.doesNotMatch(css,/background:transparent!important/);
  assert.match(css,/contain:paint;pointer-events:none/);
  assert.match(css,/background-position:right center/);
+});
+
+test('GlassCard material is radial, bounded and stationary in both themes',()=>{
+ const l=glassCardMaterial(),d=glassCardMaterial(true);
+ for(const m of [l,d]){
+  assert.equal(m.refraction.radial,.065);assert.equal(m.refraction.blur,3);
+  assert.equal(m.refraction.dispersion,0);assert.equal(m.refraction.blurMix,1);
+  assert.deepEqual(m.tune,{bendCurve:12,bendDepth:.7,saturation:1.5,frostEdge:1});
+  assert.equal(m.cursorLight,false);assert.equal(m.pointerLight,false);assert.equal(m.shadow,0);
+ }
+ assert.equal(l.refraction.frost,.85);assert.equal(d.refraction.frost,.62);
+ assert.equal(l.borderAlpha,0);assert.equal(d.borderAlpha,.45);
+ assert.deepEqual(d.outline,{color:[0,0,0],alpha:.17,width:.1});
+ assert.match(read('studio/glass/studio.js').toString(),/cardMaterial:kind==='panel'/);
 });

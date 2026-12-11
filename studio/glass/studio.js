@@ -139,7 +139,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
    const saved=vars(host,['--studio-optical-alpha','--glass-selected']);
    host.style.setProperty('--studio-optical-alpha',String(opacity));
    host.style.setProperty('--glass-selected','var(--soft)');
-   try{const stop=session.register(host,kind,{theme,palette:palette(),captureRoot:host});records.set(host,{stop,vars:saved,opacity});changed=true;}catch{restore(host,saved);}
+   try{const stop=session.register(host,kind,{theme,palette:palette(),captureRoot:host,cardMaterial:kind==='panel'});records.set(host,{stop,vars:saved,opacity});changed=true;}catch{restore(host,saved);}
   }
   if(records.size){if(changed||!enabled){enabled=true;session.setEnabled(true);}}
   else{stopOptics();root.dataset.studioOptics='fallback';}

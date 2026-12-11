@@ -9,8 +9,9 @@
  html[data-theme="dark"][data-studio-style="glass"]{--st-shine:rgb(255 255 255 / .20);--st-gloss:rgb(255 255 255 / .10);--st-depth:rgb(0 0 0 / .35)}
  html[data-studio-style="glass"] #home .tool{
   border-radius:18px;border-color:var(--st-rim);
-  box-shadow:inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 6px 21px var(--st-depth);
+  box-shadow:inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 16.5px 36px rgb(0 0 0 / .08),0 26.4px 55.9px rgb(0 0 0 / .08);
  }
+ html[data-theme="dark"][data-studio-style="glass"] #home .tool{box-shadow:inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 3px 14px var(--st-depth)}
  html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) :is(.panel,.option-group):not(.page-card,.document-stage){
   box-shadow:inset 0 1px 0 var(--st-shine),0 4px 16px var(--st-depth);
  }

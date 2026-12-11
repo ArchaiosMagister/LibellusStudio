@@ -82,3 +82,8 @@ Selector Clásico/Cristal/Automático independiente del color de acento y del te
 Se añade además la comprobación del grupo de radios de división: selecciona una opción con pulsación y otra con flecha, preservando el valor del select nativo y aria-checked. No se asigna un nuevo handler de selección al motor óptico.
 
 CI 48625918314: Chromium superó toda la prueba de Cristal, incluido PDF offline, y todas las regresiones documentales (OCR, cifrado, actualización). WebKit superó el recorrido óptico y PDF hasta la comprobación de movimiento reducido: la aserción inmediata leyó glass en lugar de classic al elegir Auto. El test ahora espera que matchMedia refleje realmente la preferencia y la aplicación complete la transición, y exige ambas transiciones de Auto al activar/desactivar movimiento reducido. No se suprime la comprobación ni se modifica el código de producción. La causa temporal es una hipótesis; pendiente repetir WebKit.
+
+
+### Cristal: material radial de las tarjetas de herramientas
+
+La portada usa el perfil radial de GlassCard del renderer MIT ya incorporado: curva 12, profundidad .7, radial .065, saturación 1.5, 3 px de desenfoque, tinte .85/.62 y línea oscura interior. Solo dos tarjetas visibles como máximo; no modifica ni captura PDF/DOCX, miniaturas, páginas, edición o exportación. La textura continúa siendo procedural y mantiene el límite de contraste. Las sombras CSS reproducen el perfil original en claro y se adaptan al fondo OLED en oscuro. Se añaden pruebas numéricas y de píxeles de tarjetas reales en navegadores. Pendiente CI completa antes de integrar.
