@@ -33,7 +33,28 @@ export async function testStudioGlass({browser,url,file,name}){
   // Focus deliberately suspends the GPU. Its resume on focusout is scheduled
   // on the next animation frame, not synchronously inside HTMLElement.blur().
   await page.waitForFunction(()=>document.activeElement?.id==='search'&&document.documentElement.dataset.studioOptics==='suspended'&&!document.querySelector('[data-schola-optics-canvas]'));
-  await page.locator('#search').fill('');await page.locator('#search').blur();
+  // Field reflection may stay CSS-only while search deliberately suspends GPU.
+  const search=page.locator('#search');
+  const snapshotField=()=>search.evaluate(n=>({w:n.offsetWidth,h:n.offsetHeight,arrow:getComputedStyle(n).backgroundImage,shadow:getComputedStyle(n).boxShadow,value:n.value,focused:n===document.activeElement}));
+  const before=await snapshotField(),fieldBox=await search.boundingBox();assert.ok(fieldBox&&fieldBox.width>12&&fieldBox.height>8);
+  assert.ok(await search.evaluate(n=>!getComputedStyle(n).transitionProperty.split(',').map(s=>s.trim()).some(s=>s==='all'||s==='box-shadow')));
+  const pointer=async(type,x,y,pointerType='mouse')=>search.dispatchEvent(type,{pointerType,isPrimary:true,pointerId:7,button:0,clientX:x,clientY:y,bubbles:true});
+  const fieldLeft=fieldBox.x+4,fieldRight=fieldBox.x+fieldBox.width-4,fieldY=fieldBox.y+fieldBox.height/2;
+  await pointer('pointermove',fieldLeft,fieldY);
+  await page.waitForFunction(()=>parseFloat(document.querySelector('#search').style.getPropertyValue('--studio-field-light-x'))>2);
+  const lit=await snapshotField();assert.notEqual(lit.shadow,before.shadow);assert.deepEqual({...lit,shadow:before.shadow},before);
+  await pointer('pointermove',fieldRight,fieldY);
+  await page.waitForFunction(()=>parseFloat(document.querySelector('#search').style.getPropertyValue('--studio-field-light-x'))< -2);
+  assert.notEqual((await snapshotField()).shadow,lit.shadow);
+  await pointer('pointerout',fieldRight,fieldY);
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-field-glint]'));
+  assert.deepEqual(await snapshotField(),before);
+  await pointer('pointerdown',fieldLeft,fieldY,'touch');
+  await page.waitForFunction(()=>document.querySelector('#search').hasAttribute('data-studio-field-glint'));
+  await pointer('pointercancel',fieldLeft,fieldY,'touch');
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-field-glint]'));
+  assert.equal(await search.inputValue(),'Dividir');assert.equal(await page.locator('[data-schola-optics-canvas]').count(),0);
+  await search.fill('');await search.blur();
   await page.waitForFunction(engine=>document.activeElement?.id!=='search'&&(engine==='Chromium'?document.documentElement.dataset.studioOptics==='webgl':['webgl','fallback'].includes(document.documentElement.dataset.studioOptics)),name,{timeout:30000});
   if(name==='Chromium')assert.equal(await page.locator('html').getAttribute('data-studio-optics'),'webgl');
   const optical=await page.locator('html').getAttribute('data-studio-optics')==='webgl';
@@ -160,6 +181,19 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.locator('#homeButton').click();
   await page.locator('[data-tool="organize"]').click();
   await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
+  // Real single native switch; changing this preference does not touch the loaded pages.
+  const knob=page.locator('#insertAfter');await knob.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>Boolean(document.documentElement.style.getPropertyValue('--studio-press-spring')));
+  const switchBefore=await knob.evaluate(n=>({checked:n.checked,w:n.offsetWidth,h:n.offsetHeight,role:n.getAttribute('role'),position:getComputedStyle(n).backgroundPosition,curve:getComputedStyle(n).transitionTimingFunction,duration:getComputedStyle(n).transitionDuration}));
+  assert.equal(switchBefore.role,'switch');assert.match(switchBefore.duration,/0\.65s/);
+  const curve=await page.evaluate(()=>document.documentElement.style.getPropertyValue('--studio-switch-spring'));
+  if(curve){const samples=curve.slice(7,-1).split(',').map(Number);assert.ok(Math.max(...samples)>1.04&&Math.max(...samples)<1.05);}
+  await knob.setChecked(!switchBefore.checked);assert.equal(await knob.isChecked(),!switchBefore.checked);
+  await page.waitForFunction(position=>getComputedStyle(document.querySelector('#insertAfter')).backgroundPosition!==position,switchBefore.position);
+  await knob.setChecked(switchBefore.checked);assert.equal(await knob.isChecked(),switchBefore.checked);
+  await page.waitForFunction(position=>getComputedStyle(document.querySelector('#insertAfter')).backgroundPosition===position,switchBefore.position);
+  assert.deepEqual(await knob.evaluate(n=>[n.offsetWidth,n.offsetHeight,n.getAttribute('role')]),[switchBefore.w,switchBefore.h,'switch']);
+  assert.equal(await page.locator('.page-card').count(),3);
   assert.equal(await page.locator('.page-card [data-schola-optics-canvas],#annotationStage [data-schola-optics-canvas],.document-stage [data-schola-optics-canvas],.page-card [data-studio-motion]').count(),0);
   assert.ok(await page.locator('[data-schola-optics-host]').count()<=6);
   assert.ok(await page.locator('[data-studio-rim-clip]').count()<=5);
@@ -217,7 +251,7 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure'),'#exportHelp');
   await page.evaluate(()=>{window.__stopDisclosureAudit();delete window.__stopDisclosureAudit;delete window.__disclosureAudit;});
   await picker.selectOption('classic');
-  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).
