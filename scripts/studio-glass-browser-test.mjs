@@ -152,6 +152,53 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.locator('[data-tool="split"]').click();
   await page.locator('#files').setInputFiles(file);
   await page.waitForFunction(()=>!document.querySelector('#splitMode').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
+  // Real settings disclosure: preserve the native selector, pages and focus.
+  // In the focused layout the current tool is already open and its
+  // summary intentionally hidden. Exercise the real complete-layout toggle.
+  const layoutForPopup=page.locator('#layoutToggle');
+  const wasComplete=await layoutForPopup.getAttribute('aria-pressed')==='true';
+  if(!wasComplete)await layoutForPopup.click();
+  await page.waitForFunction(()=>document.querySelector('#workspace').dataset.layout==='complete');
+  const splitPanel=page.locator('#splitPanel'),splitSummary=splitPanel.locator(':scope > summary');
+  await splitSummary.waitFor({state:'visible'});
+  if(await splitPanel.evaluate(n=>n.open))await splitSummary.click();
+  assert.equal(await splitPanel.evaluate(n=>n.open),false);
+  await splitSummary.evaluate(n=>{n.scrollIntoView({block:'center',behavior:'instant'});n.focus({preventScroll:true});});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.evaluate(()=>{
+   const panel=document.querySelector('#splitPanel'),group=panel.querySelector('[data-segments="splitMode"]');
+   window.__popupAudit=null;
+   const box=n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+   const observer=new MutationObserver(()=>{
+    const clip=panel.querySelector(':scope > [data-studio-popup-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
+    if(!a)return;
+    window.__popupAudit={panel:box(panel),group:box(group),value:document.querySelector('#splitMode').value,inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,duration:a.effect.getTiming().duration,transform:getComputedStyle(panel).transform};
+   });observer.observe(panel,{childList:true});
+   window.__stopPopupAudit=()=>observer.disconnect();
+  });
+  const splitValue=await page.locator('#splitMode').inputValue();
+  await splitSummary.press('Enter');assert.equal(await splitPanel.evaluate(n=>n.open),true);
+  await page.waitForFunction(()=>window.__popupAudit!==null);
+  const pop=await page.evaluate(()=>window.__popupAudit);
+  assert.equal(pop.inert,true);assert.equal(pop.aria,'true');assert.equal(pop.pointer,'none');assert.equal(pop.duration,650);assert.equal(pop.transform,'none');assert.equal(pop.value,splitValue);
+  const selectedSplit=page.locator('[data-segments="splitMode"] button[aria-checked="true"]');
+  await selectedSplit.focus();await page.waitForFunction(()=>!document.querySelector('[data-studio-popup-clip],[data-studio-popup-static]'));
+  const settledPopup=await page.evaluate(()=>{
+   const p=document.querySelector('#splitPanel'),g=p.querySelector('[data-segments="splitMode"]');
+   const box=n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+   return {panel:box(p),group:box(g),value:document.querySelector('#splitMode').value,focused:g.contains(document.activeElement)};
+  });
+  assert.deepEqual(settledPopup.panel.slice(2),pop.panel.slice(2));assert.deepEqual(settledPopup.group.slice(2),pop.group.slice(2));
+  assert.ok(Math.abs((settledPopup.group[0]-settledPopup.panel[0])-(pop.group[0]-pop.panel[0]))<.5);
+  assert.ok(Math.abs((settledPopup.group[1]-settledPopup.panel[1])-(pop.group[1]-pop.panel[1]))<.5);
+  assert.equal(settledPopup.value,splitValue);assert.equal(settledPopup.focused,true);assert.equal(await page.locator('.page-card').count(),3);
+  await page.evaluate(()=>{window.__stopPopupAudit();delete window.__popupAudit;delete window.__stopPopupAudit;});
+  if(!wasComplete){
+   await layoutForPopup.click();
+   await page.waitForFunction(()=>document.querySelector('#workspace').dataset.layout==='focused');
+  }
+  assert.equal(await page.locator('#splitMode').inputValue(),splitValue);
+  assert.equal(await page.locator('.page-card').count(),3);
   await page.locator('[data-segments="splitMode"]').scrollIntoViewIfNeeded();
   const group=page.locator('[data-segments="splitMode"]');
   await page.waitForFunction(()=>document.querySelector('[data-segments="splitMode"] > [data-studio-rim-clip]'));
