@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
-import {glassCardMaterial,readCardCorners,bindNativePress} from '../studio/glass/surface.js';
+import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
  const lock=JSON.parse(read('vendor/liquid-glass/upstream.json'));
@@ -109,4 +109,16 @@ test('native pointer ownership wakes only a changed optical button',()=>{
  disabled=false;event(host,'pointerdown',3,{pointerType:'touch'});assert.deepEqual(states.at(-1),[false,true]);
  event(owner,'pointercancel',3);assert.deepEqual(states.at(-1),[false,false]);assert.equal(wakes,6);
  controller.abort();event(host,'pointerdown');assert.equal(wakes,6);
+});
+
+test('short touch candidates retain identity and cancel on drag or boundary',()=>{
+ assert.equal(TOUCH_PULSE,.16);
+ const tap=createTouchTap(),rect={left:0,top:0,right:44,bottom:44};
+ tap.begin(1,20,20,rect);tap.move(2,100,100);assert.equal(tap.finish(2,20,20,rect),false);assert.equal(tap.finish(1,21,21,rect),true);
+ assert.equal(tap.finish(1,21,21,rect),false);
+ tap.begin(1,20,20,rect);tap.move(1,20,40);assert.equal(tap.finish(1,20,20,rect),false);
+ tap.begin(1,20,20,rect);tap.cancel(1);assert.equal(tap.finish(1,20,20,rect),false);
+ tap.begin(1,43,20,rect);assert.equal(tap.finish(1,45,20,rect),false);
+ tap.begin(1,20,20,rect);tap.cancel();assert.equal(tap.finish(1,20,20,rect),false);
+ tap.begin(1,NaN,20,rect);assert.equal(tap.finish(1,20,20,rect),false);
 });
