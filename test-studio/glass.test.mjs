@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -146,4 +146,18 @@ test('GlassSwitch position spring preserves the original 15/.7 profile',()=>{
  const values=switchCurve(step).slice(7,-1).split(',').map(Number);
  assert.equal(values.length,34);assert.equal(values[0],0);assert.equal(values.at(-1),1);assert.ok(Math.max(...values)>1.04&&Math.max(...values)<1.05);assert.ok(Math.abs(values.at(-2)-1)<.01);
  assert.match(read('studio/glass.css').toString(),/background-position 650ms var\(--studio-switch-spring/);
+});
+
+test('GlassPopover: bounded independent axes and exact native geometry at rest',()=>{
+ const morph={openSpeed:14,openDamping:.6,crossSpeed:12,crossDamping:.7,calmSpeed:8,openDelay:.04},calls=[];
+ const step=(state,target,spring,dt)=>{calls.push(spring);state.x+=Math.min(1,dt*spring.omega)*(target-state.x);};
+ const a={width:160,height:24},p={width:320,height:200},frames=popoverRimFrames(step,morph,p,a);
+ assert.equal(frames.length,41);assert.deepEqual(frames[0],{transform:'scale(0.50000,0.12000)',opacity:0});
+ assert.deepEqual(frames.at(-1),{transform:'scale(1,1)',opacity:0});
+ assert.ok(frames.some(f=>f.opacity>0));assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=.8));
+ assert.deepEqual(calls.slice(0,3),[{omega:14,zeta:.6},{omega:12,zeta:.7},{omega:8,zeta:1}]);
+ for(const f of frames){const m=f.transform.match(/^scale\(([\d.]+),([\d.]+)\)$/);assert.ok(m&&+m[1]>=.5&&+m[1]<=1&&+m[2]>=.12&&+m[2]<=1);}
+ assert.equal(popoverRimFrames(step,morph,{width:200,height:320},a)[0].transform,'scale(0.80000,0.07500)');
+ assert.deepEqual(popoverRimFrames(step,morph,{width:0,height:200},a),[]);
+ assert.deepEqual(popoverRimFrames(step,null,p,a),[]);
 });
