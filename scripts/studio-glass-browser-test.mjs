@@ -15,8 +15,16 @@ export async function testStudioGlass({browser,url,file,name}){
    await page.waitForFunction(()=>!!navigator.serviceWorker.controller&&document.querySelector('#offlineStatus').textContent.includes('todos los recursos guardados'),{},{timeout:120000});
    await context.setOffline(true);
   }
+  const ink=await page.locator('#theme').evaluate(n=>({ink:getComputedStyle(n).color,fill:getComputedStyle(n).backgroundColor}));
   await picker.selectOption('glass');
   await page.waitForFunction(()=>['webgl','fallback'].includes(document.documentElement.dataset.studioOptics),{},{timeout:30000});
+  assert.deepEqual(await page.locator('#theme').evaluate(n=>({ink:getComputedStyle(n).color,fill:getComputedStyle(n).backgroundColor})),ink);
+  assert.match(await page.locator('#home .tool').first().evaluate(n=>getComputedStyle(n).boxShadow),/inset/);
+  assert.equal(await page.locator('#accent').evaluate(n=>getComputedStyle(n).appearance),'none');
+  await page.locator('#search').fill('Dividir');
+  assert.equal(await page.locator('[data-tool="split"]').isVisible(),true);
+  assert.equal(await page.locator('[data-tool="organize"]').isVisible(),false);
+  await page.locator('#search').fill('');await page.locator('#search').blur();
   if(name==='Chromium')assert.equal(await page.locator('html').getAttribute('data-studio-optics'),'webgl');
   const optical=await page.locator('html').getAttribute('data-studio-optics')==='webgl';
   if(optical){
@@ -37,6 +45,8 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(()=>!document.querySelector('#splitMode').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
   await page.locator('[data-segments="splitMode"]').scrollIntoViewIfNeeded();
   const group=page.locator('[data-segments="splitMode"]');
+  await page.waitForFunction(()=>document.querySelector('[data-segments="splitMode"] > [data-studio-rim-clip]'));
+  assert.equal(await group.locator('[data-studio-rim-clip]').evaluate(n=>n.inert&&n.getAttribute('aria-hidden')==='true'&&getComputedStyle(n).contain.includes('paint')&&getComputedStyle(n).pointerEvents==='none'),true);
   if(optical){
    await page.waitForFunction(()=>document.querySelector('[data-segments="splitMode"]').dataset.scholaOpticsReady==='tabs');
   }
@@ -49,17 +59,28 @@ export async function testStudioGlass({browser,url,file,name}){
   const next=group.locator('button[role="radio"][aria-checked="true"]');
   assert.equal(await next.count(),1);
   assert.equal(await page.locator('#splitMode').inputValue(),await next.getAttribute('data-value'));
+  const settled=()=>page.waitForFunction(()=>{
+   const group=document.querySelector('[data-segments="splitMode"]'),selected=group.querySelector('button[aria-checked="true"]'),ring=group.querySelector('[data-studio-rim-ring]');
+   if(!ring||!selected)return false;
+   const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();return Math.abs(a.width-b.width)<1&&Math.abs(a.left-b.left)<2&&Math.abs(a.top-b.top)<2;
+  });
+  await settled();
+  await page.setViewportSize({width:320,height:780});await group.scrollIntoViewIfNeeded();await settled();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'clipped selection at 320px');
+  await page.setViewportSize({width:820,height:1180});
   await page.locator('#homeButton').click();
   await page.locator('[data-tool="organize"]').click();
   await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
-  assert.equal(await page.locator('.page-card [data-schola-optics-canvas],#annotationStage [data-schola-optics-canvas]').count(),0);
+  assert.equal(await page.locator('.page-card [data-schola-optics-canvas],#annotationStage [data-schola-optics-canvas],.document-stage [data-schola-optics-canvas],.page-card [data-studio-motion]').count(),0);
+  assert.ok(await page.locator('[data-schola-optics-host]').count()<=6);
+  assert.ok(await page.locator('[data-studio-rim-clip]').count()<=5);
   await page.locator('#exportAll').click();
   await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('#downloads a[download]').length===1,{},{timeout:60000});
   const result=await page.locator('#downloads a[download]').first().evaluate(async a=>Array.from(new Uint8Array(await(await fetch(a.href)).arrayBuffer())));
   assert.equal((await PDFDocument.load(Uint8Array.from(result))).getPageCount(),3);
   assert.equal(await page.locator('.page-card').count(),3);
   await picker.selectOption('classic');
-  assert.equal(await page.locator('[data-schola-glass-active]').count(),0);
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).
