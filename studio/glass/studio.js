@@ -84,6 +84,14 @@ export function arriveFrames(step,spring,{translate=false,seconds=.42}={}){
 // actionable links, a form, media, or a private document/QR.
 export const DISCLOSURE_SPRING=Object.freeze({omega:Math.sqrt(300),zeta:20/(2*Math.sqrt(300))});
 export const TOAST_ARRIVE=Object.freeze({omega:16,zeta:.6});
+// GlassSwap, attenuated as in the validated Syntaxis integration:
+// exact public states only, no filename, page contents or document metadata.
+export function layoutLabelState(text,pressed){
+ if(text==='Vista simplificada'&&pressed==='true')return 'complete';
+ if(text==='Vista completa'&&pressed==='false')return 'simple';
+ return null;
+}
+export function glassSwapFrames(){return [{opacity:.93,transform:'translateY(2px)'},{opacity:1,transform:'none'}];}
 export function readOnlyDisclosure(details){
  return Boolean(details?.matches('details')&&!details.querySelector('input,textarea,select,button,a[href],form,details,canvas,iframe,img,svg,[contenteditable],[tabindex],[role="button"],[role="textbox"],[aria-live]'));
 }
@@ -107,6 +115,48 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  const requested=()=>wantsGlass(choice,{supported,motion:motion.matches,transparency:transparency.matches,contrast:contrast.matches,forced:forced.matches,suspended});
  const theme=()=>root.dataset.theme||'light',accent=()=>getComputedStyle(root).getPropertyValue('--accent').trim(),moving=()=>active&&!motion.matches&&!doc.hidden;
  const texture=studioSnapshot(theme,accent),records=new Map(),rims=new Map(),animations=new Map(),intents=new WeakMap();
+ const layout=doc.querySelector('#layoutToggle'),brand=doc.querySelector('header .brand');
+ let layoutState=null,swap=null,sweepTimer=0,appearanceKey='';
+ const motionAllowed=()=>moving()&&!doc.body.matches('.print-expanded,.annotation-expanded')&&!doc.querySelector('dialog[open]')&&!doc.activeElement?.matches('input:not([type="checkbox"]),textarea,[contenteditable]');
+ function stopSwap(){
+  const item=swap;if(!item)return;
+  swap=null;item.animation?.cancel();
+  if(item.label.parentNode===layout)item.label.replaceWith(...item.label.childNodes);
+ }
+ function refreshLayout(animateChange){
+  if(!layout)return;
+  if(swap&&(swap.label.parentNode!==layout||!motionAllowed()||!rect(layout)||layout.disabled))stopSwap();
+  const state=layoutLabelState(layout.textContent.trim(),layout.getAttribute('aria-pressed')),previous=layoutState;
+  layoutState=state;
+  if(state===previous)return;
+  stopSwap();
+  if(!animateChange||!state||!previous||!motionAllowed()||!rect(layout)||layout.disabled||!layout.animate||
+    animations.size>=MAX_MOTIONS||[...animations.keys()].some(n=>n.contains(layout)||layout.contains(n)))return;
+  // No GPU surface is mounted on this text-only control. Its real label
+  // is wrapped, never cloned, and immediately restored if geometry differs.
+  if(layout.childNodes.length!==1||layout.firstChild.nodeType!==3)return;
+  const w=layout.offsetWidth,h=layout.offsetHeight,label=doc.createElement('span');
+  label.dataset.studioSwapLabel='';
+  label.append(layout.firstChild);layout.append(label);
+  if(layout.offsetWidth!==w||layout.offsetHeight!==h){label.replaceWith(...label.childNodes);return;}
+  const item={label,animation:null};swap=item;
+  try{
+   const a=label.animate(glassSwapFrames(),{duration:380,easing:'cubic-bezier(.2,.8,.2,1)',fill:'none'});
+   item.animation=a;a.finished.catch(()=>{}).finally(()=>{if(swap===item)stopSwap();});
+  }catch{stopSwap();}
+ }
+ function stopSweep(){
+  if(sweepTimer)clearTimeout(sweepTimer);sweepTimer=0;
+  if(brand){delete brand.dataset.studioLocalSweep;delete brand.dataset.studioSweepStatic;}
+ }
+ function localSweep(){
+  stopSweep();
+  // A local, CSS-only light band inspired by GlassSweep's fallback:
+  // no document screenshots, view transitions, or delayed native changes.
+  if(!motionAllowed()||!rect(brand)||!['none','normal'].includes(getComputedStyle(brand,'::after').content))return;
+  if(getComputedStyle(brand).position==='static')brand.dataset.studioSweepStatic='';
+  brand.dataset.studioLocalSweep='';sweepTimer=setTimeout(stopSweep,760);
+ }
  const session=createGlassSession({onStatus:s=>root.dataset.studioOptics=s,
   mount:(host,kind,gpu,api,_snapshot,options)=>mountGlassSurface(host,kind,gpu,api,texture,{...options,captureRoot:host})});
  function vars(node,names){return names.map(n=>[n,node.style.getPropertyValue(n),node.style.getPropertyPriority(n)]);}
@@ -233,9 +283,9 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   for(const node of [...rims.keys()])if(!keep.has(node))removeRim(node);
  }
  function cancel(node){const a=animations.get(node);if(!a)return;animations.delete(node);a.cancel();delete node.dataset.studioMotion;}
- function cancelAll(){stopDisclosure();for(const node of [...animations.keys()])cancel(node);for(const item of rims.values()){item.animation?.cancel();item.animation=null;}}
+ function cancelAll(){stopSwap();stopSweep();stopDisclosure();for(const node of [...animations.keys()])cancel(node);for(const item of rims.values()){item.animation?.cancel();item.animation=null;}}
  function animate(node,kind,translate=false){
-  if(!moving()||!engine||!node.animate||!rect(node)||animations.size>=MAX_MOTIONS||node.closest(EXCLUDED)||node.querySelector(EXCLUDED)||node.contains(doc.activeElement)||[...animations.keys()].some(n=>n===node||n.contains(node)||node.contains(n)))return;
+  if(!moving()||!engine||!node.animate||!rect(node)||animations.size+(swap?1:0)>=MAX_MOTIONS||node.closest(EXCLUDED)||node.querySelector(EXCLUDED)||node.contains(doc.activeElement)||[...animations.keys()].some(n=>n===node||n.contains(node)||node.contains(n)))return;
   try{
    const accordion=kind==='accordion',notice=kind==='notice';
    const seconds=accordion?.65:notice?.50:.42;
@@ -272,9 +322,14 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   active=requested();root.dataset.studioStyleChoice=choice;root.dataset.studioStyle=active?'glass':'classic';if(picker.value!==choice)picker.value=choice;
   if(!active||doc.hidden){
    stopOptics();cancelAll();clearRims();removeGleam();if(curves){restore(root,curves);curves=null;}
-   root.dataset.studioOptics='classic';themeKey='';homeWasVisible=false;statusWasVisible=false;return;
+   refreshLayout(false);appearanceKey='';root.dataset.studioOptics='classic';themeKey='';homeWasVisible=false;statusWasVisible=false;return;
   }
   if(disclosure&&!disclosure.node.isConnected)stopDisclosure();
+  const key=theme()+'|'+accent(),changed=Boolean(appearanceKey&&appearanceKey!==key);
+  if(changed){stopSwap();localSweep();}
+  appearanceKey=key;
+  if(!motionAllowed()){stopSwap();stopSweep();}
+  refreshLayout(!changed);
   if(motion.matches){cancelAll();removeGleam();}
   else{loadEngine();springVariables();}
   const home=doc.querySelector('#home'),status=doc.querySelector('#statusBar');
@@ -286,7 +341,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   if(statusVisible&&!statusWasVisible&&['success','notice'].includes(status.dataset.kind))animate(status,'notice');
   if(!statusVisible&&status)cancel(status);
   homeWasVisible=homeVisible&&!!engine;statusWasVisible=statusVisible&&!!engine;
-  updateRims();updateOptics(theme()+'|'+accent());
+  updateRims();updateOptics(key);
  }
  function schedule(){if(!frame&&!disposed)frame=requestAnimationFrame(render);}
  const observer=new MutationObserver(changes=>{
@@ -294,6 +349,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  });
  observer.observe(root,{attributes:true,attributeFilter:['data-theme']});
  observer.observe(doc.body,{attributes:true,attributeFilter:['class']});
+ if(layout)observer.observe(layout,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-pressed','disabled','hidden']});
  // Observe stable option/control nodes only, not PDF/page thumbnail DOM.
  for(const node of doc.querySelectorAll('#home,#workspace,#wordWorkspace,#statusBar,header .header-tools>button,#home .tool,'+GROUPS+','+GROUPS.split(',').map(s=>s+'>button').join(',')+','+DISCLOSURES))
   observer.observe(node,{attributes:true,attributeFilter:['hidden','open','class','disabled','aria-checked','aria-pressed','data-kind']});
@@ -315,13 +371,13 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   }
   schedule();
  },{signal,capture:true});
- function interrupt(event){if(disclosure?.node.contains(event.target)&&!event.target.closest('summary'))stopDisclosure();for(const node of [...animations.keys()])if(node.contains(event.target))cancel(node);schedule();}
+ function interrupt(event){if(swap&&layout?.contains(event.target))stopSwap();if(!motionAllowed()){stopSwap();stopSweep();}if(disclosure?.node.contains(event.target)&&!event.target.closest('summary'))stopDisclosure();for(const node of [...animations.keys()])if(node.contains(event.target))cancel(node);schedule();}
  doc.addEventListener('focusin',interrupt,{signal,capture:true});doc.addEventListener('focusout',schedule,{signal,capture:true});doc.addEventListener('pointerdown',interrupt,{signal,capture:true,passive:true});
  for(const type of ['pointerover','pointermove','pointerdown'])doc.addEventListener(type,follow,{signal,capture:true,passive:true});
  for(const type of ['pointerout','pointerup','pointercancel'])doc.addEventListener(type,leave,{signal,capture:true,passive:true});
- window.addEventListener('resize',()=>{stopDisclosure();for(const item of rims.values())item.animation?.cancel();schedule();},{signal,passive:true});
- window.addEventListener('scroll',schedule,{signal,passive:true});
- window.addEventListener('blur',removeGleam,{signal});doc.addEventListener('visibilitychange',schedule,{signal});
+ window.addEventListener('resize',()=>{stopSwap();stopSweep();stopDisclosure();for(const item of rims.values())item.animation?.cancel();schedule();},{signal,passive:true});
+ window.addEventListener('scroll',()=>{stopSwap();stopSweep();schedule();},{signal,passive:true});
+ window.addEventListener('blur',()=>{stopSwap();stopSweep();removeGleam();},{signal});doc.addEventListener('visibilitychange',schedule,{signal});
  window.addEventListener('storage',event=>{if(event.key===key){try{choice=readStyle(localStorage,key);}catch{}schedule();}},{signal});
  window.addEventListener('pagehide',()=>{stopOptics();cancelAll();clearRims();removeGleam();},{signal});
  window.addEventListener('pageshow',()=>{try{choice=readStyle(localStorage,key);}catch{}schedule();},{signal});

@@ -102,7 +102,19 @@ export async function testStudioGlass({browser,url,file,name}){
   await capture('home-dark-tablet');
   await page.setViewportSize({width:320,height:780});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'glass header at 320px');
+  await page.evaluate(()=>{
+   const brand=document.querySelector('header .brand');window.__sweepAudit=null;
+   const observer=new MutationObserver(()=>{
+    if(!brand.hasAttribute('data-studio-local-sweep'))return;
+    const s=getComputedStyle(brand,'::after');window.__sweepAudit={name:s.animationName,duration:s.animationDuration,pointer:s.pointerEvents};
+   });observer.observe(brand,{attributes:true,attributeFilter:['data-studio-local-sweep']});
+   window.__stopSweepAudit=()=>observer.disconnect();
+  });
   await page.locator('#accent').selectOption('blue');
+  await page.waitForFunction(()=>window.__sweepAudit!==null);
+  assert.deepEqual(await page.evaluate(()=>window.__sweepAudit),{name:'studio-local-sweep',duration:'0.72s',pointer:'none'});
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-local-sweep],[data-studio-sweep-static]'));
+  await page.evaluate(()=>{window.__stopSweepAudit();delete window.__stopSweepAudit;delete window.__sweepAudit;});
   await page.locator('#theme').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
   if(optical){
@@ -154,6 +166,31 @@ export async function testStudioGlass({browser,url,file,name}){
   assert.equal(await page.locator('.page-card').count(),3);
   await capture('organize-export');
 
+  const layout=page.locator('#layoutToggle');
+  await layout.scrollIntoViewIfNeeded();
+  const pressedBefore=await layout.getAttribute('aria-pressed');
+  await page.evaluate(()=>{
+   const button=document.querySelector('#layoutToggle');window.__swapAudit=null;
+   const observer=new MutationObserver(()=>{
+    const label=button.querySelector('[data-studio-swap-label]'),a=label?.getAnimations()[0];if(!label||!a)return;
+    window.__swapAudit={text:button.textContent,label:label.textContent,children:button.childNodes.length,pressed:button.getAttribute('aria-pressed'),duration:a.effect.getTiming().duration,width:button.offsetWidth,height:button.offsetHeight,pointer:getComputedStyle(label).pointerEvents};
+   });observer.observe(button,{childList:true,subtree:true});window.__stopSwapAudit=()=>observer.disconnect();
+  });
+  await layout.click();
+  await page.waitForFunction(()=>window.__swapAudit!==null);
+  const audit=await page.evaluate(()=>window.__swapAudit),pressedAfter=pressedBefore==='true'?'false':'true';
+  assert.equal(audit.pressed,pressedAfter);assert.equal(audit.text,pressedAfter==='true'?'Vista simplificada':'Vista completa');
+  assert.equal(audit.label,audit.text);assert.equal(audit.children,1);assert.equal(audit.duration,380);assert.equal(audit.pointer,'none');
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-swap-label]'));
+  assert.deepEqual(await layout.evaluate(n=>[n.offsetWidth,n.offsetHeight,n.textContent,n.childNodes.length]),[audit.width,audit.height,audit.text,1]);
+  await page.evaluate(()=>{window.__stopSwapAudit();delete window.__stopSwapAudit;delete window.__swapAudit;});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await layout.click();assert.equal(await layout.getAttribute('aria-pressed'),pressedBefore);
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-swap-label],[data-studio-local-sweep],[data-schola-optics-canvas]'));
+  assert.equal(await page.locator('.page-card').count(),3);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches);
+
   const disclosureTest=page.locator('#exportHelp'),summary=disclosureTest.locator(':scope > summary');
   await summary.scrollIntoViewIfNeeded();
   await page.evaluate(selector=>{
@@ -176,7 +213,7 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure'),'#exportHelp');
   await page.evaluate(()=>{window.__stopDisclosureAudit();delete window.__stopDisclosureAudit;delete window.__disclosureAudit;});
   await picker.selectOption('classic');
-  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -121,4 +121,10 @@ test('short touch candidates retain identity and cancel on drag or boundary',()=
  tap.begin(1,43,20,rect);assert.equal(tap.finish(1,45,20,rect),false);
  tap.begin(1,20,20,rect);tap.cancel();assert.equal(tap.finish(1,20,20,rect),false);
  tap.begin(1,NaN,20,rect);assert.equal(tap.finish(1,20,20,rect),false);
+});
+
+test('GlassSwap only accepts the actual public layout states',()=>{
+ assert.equal(layoutLabelState('Vista simplificada','true'),'complete');assert.equal(layoutLabelState('Vista completa','false'),'simple');
+ assert.equal(layoutLabelState('Vista completa','true'),null);assert.equal(layoutLabelState('Documento privado','false'),null);
+ assert.deepEqual(glassSwapFrames(),[{opacity:.93,transform:'translateY(2px)'},{opacity:1,transform:'none'}]);
 });
