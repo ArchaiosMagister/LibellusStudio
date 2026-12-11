@@ -153,8 +153,16 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.locator('#files').setInputFiles(file);
   await page.waitForFunction(()=>!document.querySelector('#splitMode').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
   // Real settings disclosure: preserve the native selector, pages and focus.
+  // In the focused layout the current tool is already open and its
+  // summary intentionally hidden. Exercise the real complete-layout toggle.
+  const layoutForPopup=page.locator('#layoutToggle');
+  const wasComplete=await layoutForPopup.getAttribute('aria-pressed')==='true';
+  if(!wasComplete)await layoutForPopup.click();
+  await page.waitForFunction(()=>document.querySelector('#workspace').dataset.layout==='complete');
   const splitPanel=page.locator('#splitPanel'),splitSummary=splitPanel.locator(':scope > summary');
+  await splitSummary.waitFor({state:'visible'});
   if(await splitPanel.evaluate(n=>n.open))await splitSummary.click();
+  assert.equal(await splitPanel.evaluate(n=>n.open),false);
   await splitSummary.evaluate(n=>{n.scrollIntoView({block:'center',behavior:'instant'});n.focus({preventScroll:true});});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await page.evaluate(()=>{
@@ -185,6 +193,12 @@ export async function testStudioGlass({browser,url,file,name}){
   assert.ok(Math.abs((settledPopup.group[1]-settledPopup.panel[1])-(pop.group[1]-pop.panel[1]))<.5);
   assert.equal(settledPopup.value,splitValue);assert.equal(settledPopup.focused,true);assert.equal(await page.locator('.page-card').count(),3);
   await page.evaluate(()=>{window.__stopPopupAudit();delete window.__popupAudit;delete window.__stopPopupAudit;});
+  if(!wasComplete){
+   await layoutForPopup.click();
+   await page.waitForFunction(()=>document.querySelector('#workspace').dataset.layout==='focused');
+  }
+  assert.equal(await page.locator('#splitMode').inputValue(),splitValue);
+  assert.equal(await page.locator('.page-card').count(),3);
   await page.locator('[data-segments="splitMode"]').scrollIntoViewIfNeeded();
   const group=page.locator('[data-segments="splitMode"]');
   await page.waitForFunction(()=>document.querySelector('[data-segments="splitMode"] > [data-studio-rim-clip]'));
