@@ -54,6 +54,10 @@
   position:absolute;z-index:-1;pointer-events:none;width:0;height:0;
   max-width:calc(100% + 28px);max-height:calc(100% + 48px);opacity:var(--studio-optical-alpha,0);
  }
+ /* Never expose a canvas painted with the previous theme, including the frame
+    before the app's animation callback rebuilds the optical session. */
+ html[data-theme="light"] [data-studio-optical-theme="dark"]>[data-schola-optics-canvas],
+ html[data-theme="dark"] [data-studio-optical-theme="light"]>[data-schola-optics-canvas]{visibility:hidden!important}
  html[data-studio-style="glass"] [data-studio-rim]{position:relative}
  html[data-studio-style="glass"] [data-studio-rim]>[data-studio-rim-clip]{
   position:absolute;display:block;inset:0;min-width:0;min-height:0;

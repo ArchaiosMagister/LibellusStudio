@@ -90,3 +90,8 @@ La portada usa el perfil radial de GlassCard del renderer MIT ya incorporado: cu
 
 
 Afinado de geometría: la prueba de Chromium detectó que el patrón de lectura de radios CSS de la candidata anterior tenía escapes duplicados. Se corrige con un lector de cuatro esquinas, que conserva cero, radios en px y aproxima porcentajes/elipses al menor eje circular del shader, acotado a la mitad de la dimensión menor. Se mantienen los fondos, contraste, perfil radial y geometría nativa; pruebas unitarias adicionales. El test de navegador de Schola conserva la comprobación exacta [12,20,24,16].
+
+
+### Auditoría visual de transición de paletas
+
+Las capturas de la candidata anterior mostraron diferencias transitorias de material al cambiar de tema. Se etiqueta cada sesión óptica con la paleta de su registro y CSS oculta inmediatamente cualquier lienzo que corresponda a un tema anterior, antes de cualquier MutationObserver o requestAnimationFrame. La superficie nativa sigue visible hasta que se dibuje el nuevo cristal. Se admite la serialización CSSOM color(srgb ...) y RGB porcentual sin relajar el límite de contraste de 4,5:1; otros espacios y alfa inválida se descartan. Pruebas numéricas y de ocultación síncrona, además de captura tras reconstrucción del tema. No se toca el motor MIT ni el contenido funcional. Pendiente nueva CI.

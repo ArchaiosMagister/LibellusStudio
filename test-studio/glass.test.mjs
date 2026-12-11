@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -66,4 +66,12 @@ test('native card corner radii retain order, zero and bounded geometry',()=>{
  assert.deepEqual(readCardCorners(css,240,120,12),[12,20,24,16]);
  assert.deepEqual(readCardCorners({...css,borderTopLeftRadius:'0px',borderTopRightRadius:'80px',borderBottomRightRadius:'50%',borderBottomLeftRadius:'30px 8px'},240,120,12),[0,60,60,8]);
  assert.deepEqual(readCardCorners({},240,120,10),[10,10,10,10]);
+});
+
+test('CSSOM RGB and sRGB colors retain the contrast calculation',()=>{
+assert.deepEqual(parseComputedColor('color(srgb 0.2 0.4 0.6 / 1)'),[51,102,153,1]);
+assert.deepEqual(parseComputedColor('rgb(100% 0% 50% / 50%)'),[255,0,127.5,.5]);
+assert.equal(parseComputedColor('color(display-p3 1 0 0)'),null);
+assert.equal(parseComputedColor('rgb(0 0 0 / 2)'),null);
+
 });

@@ -37,6 +37,15 @@ export async function testStudioGlass({browser,url,file,name}){
    await page.waitForFunction(()=>document.querySelector('#theme').dataset.scholaOpticsReady==='surface');
    const pixels=await page.locator('#theme > canvas').evaluate(canvas=>canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>12));
    assert.ok(pixels);
+
+   // The theme guard is synchronous even before MutationObserver or rAF.
+   const staleHidden=await page.locator('#theme > canvas').evaluate(canvas=>{
+     const root=document.documentElement,previous=root.dataset.theme;
+     root.dataset.theme=previous==='light'?'dark':'light';
+     const hidden=getComputedStyle(canvas).visibility==='hidden';
+     root.dataset.theme=previous;return hidden;
+   });
+   assert.equal(staleHidden,true);
    // Home-only GlassCard lens: real shader, native tool labels, no document data.
    await page.waitForFunction(()=>[...document.querySelectorAll('#home .tool > canvas[data-schola-optics-canvas]')].some(c=>c.parentElement.dataset.scholaOpticsReady==='surface'&&c.width>2&&c.height>2&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>12)),null,{timeout:20000});
    assert.ok(await page.locator('#home .tool[data-schola-optics-ready="surface"]').count()<=2);
@@ -48,6 +57,9 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.locator('#accent').selectOption('blue');
   await page.locator('#theme').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  if(optical){
+   await page.waitForFunction(()=>document.querySelector('#theme[data-studio-optical-theme="light"][data-schola-optics-ready="surface"] > canvas')&&[...document.querySelectorAll('[data-studio-optical-theme]')].every(n=>n.dataset.studioOpticalTheme==='light'),null,{timeout:30000});
+  }
   await capture('home-blue-phone');
   await page.setViewportSize({width:820,height:1180});
   // Check an existing native radio group: the hidden select must remain
