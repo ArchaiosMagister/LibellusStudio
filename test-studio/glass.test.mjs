@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
-import {glassCardMaterial,readCardCorners} from '../studio/glass/surface.js';
+import {glassCardMaterial,readCardCorners,bindNativePress} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
  const lock=JSON.parse(read('vendor/liquid-glass/upstream.json'));
@@ -89,4 +89,24 @@ test('Native read-only accordion uses the measured GlassAccordion spring',()=>{
  const css=read('studio/glass.css').toString();
  assert.ok(css.includes('details[data-studio-disclosure="native"]::details-content'));
  assert.ok(css.includes('interpolate-size:allow-keywords'));
+});
+
+
+test('native pointer ownership wakes only a changed optical button',()=>{
+ const host=new EventTarget(),owner=new EventTarget(),controller=new AbortController(),states=[];
+ let wakes=0,disabled=false;
+ bindNativePress(host,owner,{signal:controller.signal,disabled:()=>disabled,update:(h,p)=>states.push([h,p]),wake:()=>wakes++});
+ const event=(target,type,id=1,extra={})=>target.dispatchEvent(Object.assign(new Event(type),{pointerId:id,pointerType:'mouse',isPrimary:true,button:0,...extra}));
+ for(let i=0;i<30;i++)event(owner,'pointerup',i);
+ event(host,'pointerdown',1,{button:2});event(host,'pointerdown',2,{isPrimary:false});
+ assert.equal(wakes,0);
+ event(host,'pointerenter');event(host,'pointerenter');assert.equal(wakes,1);
+ event(host,'pointerdown');event(host,'pointerdown');assert.deepEqual(states.at(-1),[true,true]);assert.equal(wakes,2);
+ event(owner,'pointercancel',8);assert.equal(wakes,2);
+ event(owner,'pointerup',1);event(owner,'pointerup',1);assert.deepEqual(states.at(-1),[true,false]);assert.equal(wakes,3);
+ event(owner,'blur');event(owner,'blur');assert.deepEqual(states.at(-1),[false,false]);assert.equal(wakes,4);
+ disabled=true;event(host,'pointerdown');event(host,'pointerenter');assert.equal(wakes,4);
+ disabled=false;event(host,'pointerdown',3,{pointerType:'touch'});assert.deepEqual(states.at(-1),[false,true]);
+ event(owner,'pointercancel',3);assert.deepEqual(states.at(-1),[false,false]);assert.equal(wakes,6);
+ controller.abort();event(host,'pointerdown');assert.equal(wakes,6);
 });
