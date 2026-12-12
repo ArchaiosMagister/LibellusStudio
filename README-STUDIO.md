@@ -138,3 +138,8 @@ Los contornos de las opciones segmentadas de Studio conservan el resorte slide d
 #### Auditoría del cambio de geometría en el selector de división
 
 La ejecución 48986528240 agotó el plazo esperando el primer resorte en el cambio de cantidad de páginas a intervalos. La función nativa refreshSplit oculta el segundo campo de la rejilla auto-fit, por lo que cambia la anchura del grupo. Es precisamente una condición de ajuste instantáneo, no de continuidad sobre una geometría obsoleta. La prueba ahora verifica primero el cambio real de layout y la alineación inmediata si cambia el tamaño. A continuación exige el resorte interrumpido entre intervalos y pares/impares, que conservan la misma columna de opciones, con retorno mediante ArrowLeft y umbral original de 1,5 px. Se añade diagnóstico de la geometría si no comienza la transición. No se modifica la lógica de división ni se retiran las comprobaciones de continuidad; nueva CI pendiente.
+
+
+#### Corrección visual del selector de división en pantallas estrechas
+
+La revisión de las capturas de la décima fase detectó que «Intervalos» podía quebrarse dentro de una palabra a 320 px. Los tres botones de división tienen ahora una base flexible de 112 px y se reorganizan por botones completos; no se reduce la tipografía, se oculta texto ni se abrevia el comando. El campo ocupa toda la fila en móvil estrecho. Se aplica a Clásico y Cristal, sin cambiar otros selectores ni el documento. La prueba inspecciona los rectángulos reales de cada palabra a 320, 360 y 390 px, objetivo táctil de 44 px, ausencia de desbordamiento, selección nativa y tres páginas intactas. Pendiente CI completa y revisión visual.
