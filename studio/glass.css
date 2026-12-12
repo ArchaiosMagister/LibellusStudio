@@ -23,9 +23,24 @@
  html[data-theme="dark"][data-studio-style="glass"] #home [data-studio-card-arrival-ring]{border-color:color-mix(in srgb,var(--accent) 45%,white);box-shadow:inset 0 0 0 1px var(--st-rim)}
  html[data-studio-style="glass"] #home .tool{
   border-radius:18px;border-color:var(--st-rim);
-  box-shadow:inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 16.5px 36px rgb(0 0 0 / .08),0 26.4px 55.9px rgb(0 0 0 / .08);
+  --st-card-light:inset 0 0 7px -3px rgb(255 255 255 / 0);
+  box-shadow:var(--st-card-light),inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 16.5px 36px rgb(0 0 0 / .08),0 26.4px 55.9px rgb(0 0 0 / .08);
  }
- html[data-theme="dark"][data-studio-style="glass"] #home .tool{box-shadow:inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 3px 14px var(--st-depth)}
+ html[data-theme="dark"][data-studio-style="glass"] #home .tool{box-shadow:var(--st-card-light),inset 0 1px 0 var(--st-shine),inset 0 -1px 0 var(--st-gloss),0 3px 14px var(--st-depth)}
+ /* Only the public tool commands: keep the original radial material,
+    ink, border and hit box. One bounded CSS inset light, no new canvas. */
+ html[data-studio-style="glass"] #home button.tool[data-tool]:is(:hover,:active){transform:none;translate:none;scale:none}
+ @media(prefers-reduced-motion:no-preference){
+  html[data-studio-style="glass"] #home button.tool[data-tool]{
+   transition:box-shadow 210ms var(--studio-press-spring,cubic-bezier(.2,.8,.2,1)),border-color .22s ease;
+  }
+  html[data-studio-style="glass"] #home button.tool[data-tool][data-studio-card-glint]{
+   --st-card-light:inset var(--studio-card-light-x,0px) var(--studio-card-light-y,0px) 7px -3px rgb(255 255 255 / .95);
+  }
+  html[data-theme="dark"][data-studio-style="glass"] #home button.tool[data-tool][data-studio-card-glint]{
+   --st-card-light:inset var(--studio-card-light-x,0px) var(--studio-card-light-y,0px) 7px -3px color-mix(in srgb,var(--accent) 45%,white);
+  }
+ }
  html[data-studio-style="glass"] :is(#workspace,#wordWorkspace) :is(.panel,.option-group):not(.page-card,.document-stage){
   box-shadow:inset 0 1px 0 var(--st-shine),0 4px 16px var(--st-depth);
  }
@@ -102,10 +117,10 @@
    background-size:270% 100%;animation:studio-local-sweep 720ms ease-out both;
   }
   @keyframes studio-local-sweep{from{background-position:100% 0}to{background-position:0 0}}
-  html[data-studio-style="glass"] :is(#home .tool,header .header-tools>button,.segments>button,.annotation-tools>button,#layoutToggle,#prev,#next,#selectRange,#editPreview,#goNumber,#goMetadata,#annotationPrev,#annotationNext,#annotationZoomIn,#annotationZoomOut,#annotationZoomReset,#printPrev,#printNext,#printZoomIn,#printZoomOut,#printZoomReset,#dismissStatus):not([data-schola-optics-host]){
+  html[data-studio-style="glass"] :is(header .header-tools>button,.segments>button,.annotation-tools>button,#layoutToggle,#prev,#next,#selectRange,#editPreview,#goNumber,#goMetadata,#annotationPrev,#annotationNext,#annotationZoomIn,#annotationZoomOut,#annotationZoomReset,#printPrev,#printNext,#printZoomIn,#printZoomOut,#printZoomReset,#dismissStatus):not([data-schola-optics-host]){
    transition:scale .34s var(--studio-press-spring,cubic-bezier(.2,.8,.2,1.15)),box-shadow .24s ease;
   }
-  html[data-studio-style="glass"] :is(#home .tool,header .header-tools>button,.segments>button,.annotation-tools>button,#layoutToggle,#prev,#next,#selectRange,#editPreview,#goNumber,#goMetadata,#annotationPrev,#annotationNext,#annotationZoomIn,#annotationZoomOut,#annotationZoomReset,#printPrev,#printNext,#printZoomIn,#printZoomOut,#printZoomReset,#dismissStatus):not([data-schola-optics-host],:disabled):active{scale:.98}
+  html[data-studio-style="glass"] :is(header .header-tools>button,.segments>button,.annotation-tools>button,#layoutToggle,#prev,#next,#selectRange,#editPreview,#goNumber,#goMetadata,#annotationPrev,#annotationNext,#annotationZoomIn,#annotationZoomOut,#annotationZoomReset,#printPrev,#printNext,#printZoomIn,#printZoomOut,#printZoomReset,#dismissStatus):not([data-schola-optics-host],:disabled):active{scale:.98}
   html[data-studio-style="glass"] [data-studio-gleam]:not([data-schola-optics-ready]){
    background-image:radial-gradient(ellipse at var(--studio-gleam-x,50%) var(--studio-gleam-y,25%),var(--st-gloss),transparent 74%);
    box-shadow:inset 0 1px 0 var(--st-shine),0 4px 12px var(--st-depth);
