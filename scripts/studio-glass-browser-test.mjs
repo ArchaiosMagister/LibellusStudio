@@ -206,19 +206,59 @@ export async function testStudioGlass({browser,url,file,name}){
   if(optical){
    await page.waitForFunction(()=>document.querySelector('[data-segments="splitMode"]').dataset.scholaOpticsReady==='tabs');
   }
-  const button=group.locator('button[role="radio"]').nth(1);
+  const options=group.locator('button[role="radio"]');
+  assert.equal(await options.count(),3);
+  const initial=options.nth(0);
+  if(await initial.getAttribute('aria-checked')!=='true')await initial.click();
+  await page.waitForFunction(()=>{
+   const group=document.querySelector('[data-segments="splitMode"]'),ring=group?.querySelector('[data-studio-rim-ring]'),selected=group?.querySelector('button[aria-checked="true"]');
+   if(!ring||!selected||ring.getAnimations().length)return false;
+   const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();
+   return Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2&&Math.abs(a.width-b.width)<1;
+  });
+  // Stop the real first radio transition partway through and interrupt
+  // it with keyboard navigation. The select remains authoritative.
+  await page.evaluate(()=>{
+   const group=document.querySelector('[data-segments="splitMode"]');
+   const box=n=>{const r=n.getBoundingClientRect(),g=group.getBoundingClientRect();return [r.x-g.x,r.y-g.y,r.width,r.height];};
+   const seen=new WeakSet();window.__rimAudit={initial:box(group.querySelector('[data-studio-rim-ring]')),samples:[]};
+   const observer=new MutationObserver(()=>{
+    const ring=group.querySelector('[data-studio-rim-ring]'),animation=ring?.getAnimations()[0];
+    if(!animation||seen.has(animation)||window.__rimAudit.samples.length>=2)return;
+    const selected=group.querySelector('button[aria-checked="true"]');
+    seen.add(animation);animation.pause();animation.currentTime=window.__rimAudit.samples.length===0?110:0;
+    window.__rimAudit.samples.push({actual:box(ring),target:box(selected),index:[...group.querySelectorAll('button[role="radio"]')].indexOf(selected),duration:animation.effect.getTiming().duration,inert:ring.parentNode.inert,pointer:getComputedStyle(ring).pointerEvents});
+   });observer.observe(group,{attributes:true,attributeFilter:['style']});
+   window.__stopRimAudit=()=>observer.disconnect();
+  });
+  const button=options.nth(1);
   await button.click();
   const selected=await button.getAttribute('data-value');
   assert.equal(await page.locator('#splitMode').inputValue(),selected);
   assert.equal(await button.getAttribute('aria-checked'),'true');
+  await page.waitForFunction(()=>window.__rimAudit.samples.length===1);
   await button.press('ArrowRight');
   const next=group.locator('button[role="radio"][aria-checked="true"]');
   assert.equal(await next.count(),1);
   assert.equal(await page.locator('#splitMode').inputValue(),await next.getAttribute('data-value'));
+  assert.equal(await next.evaluate(n=>document.activeElement===n),true);
+  await page.waitForFunction(()=>window.__rimAudit.samples.length===2);
+  const continuity=await page.evaluate(()=>window.__rimAudit),[first,second]=continuity.samples;
+  const diff=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
+  assert.equal(first.index,1);assert.equal(second.index,2);
+  assert.equal(first.duration,440);assert.equal(second.duration,440);
+  assert.ok(first.inert&&second.inert&&first.pointer==='none'&&second.pointer==='none');
+  assert.ok(diff(first.actual,continuity.initial)>1&&diff(first.actual,first.target)>1,JSON.stringify(continuity));
+  assert.ok(diff(first.actual,second.actual)<1.5,'Selection rim jumped: '+JSON.stringify(continuity));
+  await page.evaluate(()=>{
+   window.__stopRimAudit();delete window.__stopRimAudit;delete window.__rimAudit;
+   document.querySelector('[data-segments="splitMode"] [data-studio-rim-ring]').getAnimations()[0]?.play();
+  });
+  assert.equal(await page.locator('.page-card').count(),3);
   const settled=()=>page.waitForFunction(()=>{
    const group=document.querySelector('[data-segments="splitMode"]'),selected=group.querySelector('button[aria-checked="true"]'),ring=group.querySelector('[data-studio-rim-ring]');
    if(!ring||!selected)return false;
-   const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();return Math.abs(a.width-b.width)<1&&Math.abs(a.left-b.left)<2&&Math.abs(a.top-b.top)<2;
+   const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();return !ring.getAnimations().length&&Math.abs(a.width-b.width)<1&&Math.abs(a.left-b.left)<2&&Math.abs(a.top-b.top)<2;
   });
   await settled();await capture('split-blue-tablet');
   await page.setViewportSize({width:320,height:780});await group.scrollIntoViewIfNeeded();await settled();
