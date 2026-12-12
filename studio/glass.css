@@ -131,6 +131,7 @@
  }
  @media(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
   [data-schola-optics-canvas],[data-studio-popup-clip]{display:none!important}
+  [data-studio-rim-ring]{transform:none!important}
  }
  @media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){[data-studio-rim-clip]{display:none!important}}
 }
