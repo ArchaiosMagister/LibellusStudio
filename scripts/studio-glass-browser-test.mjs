@@ -22,7 +22,53 @@ export async function testStudioGlass({browser,url,file,name}){
    await context.setOffline(true);
   }
   const ink=await page.locator('#theme').evaluate(n=>({ink:getComputedStyle(n).color,fill:getComputedStyle(n).backgroundColor}));
+  await page.mouse.move(1,1);
+  // A real initial arrival: compare card and label geometry with Classic
+  // while all three contours are held in mid-flight.
+  const cards=page.locator('#home button.tool[data-tool]');
+  const originalCards=await cards.evaluateAll(nodes=>nodes.filter(n=>!n.hidden&&n.getClientRects().length).map(n=>{
+   const r=n.getBoundingClientRect(),t=n.querySelector('strong').getBoundingClientRect(),s=getComputedStyle(n);
+   return {id:n.dataset.tool,label:n.querySelector('strong').textContent,w:r.width,h:r.height,titleX:t.x-r.x,titleY:t.y-r.y,titleW:t.width,titleH:t.height,transform:s.transform,opacity:s.opacity};
+  }));
+  await page.evaluate(()=>{
+   const cards=[...document.querySelectorAll('#home button.tool[data-tool]')],seen=new WeakSet();window.__cardAudit=[];
+   const read=()=>{
+    for(const card of cards){
+     const clip=card.querySelector(':scope > [data-studio-card-arrival-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
+     if(!a||seen.has(a))continue;
+     seen.add(a);a.pause();a.currentTime=Number(a.effect.getTiming().delay)+180;
+     const r=card.getBoundingClientRect(),t=card.querySelector('strong').getBoundingClientRect(),s=getComputedStyle(card);
+     window.__cardAudit.push({id:card.dataset.tool,label:card.querySelector('strong').textContent,w:r.width,h:r.height,titleX:t.x-r.x,titleY:t.y-r.y,titleW:t.width,titleH:t.height,transform:s.transform,opacity:s.opacity,delay:a.effect.getTiming().delay,duration:a.effect.getTiming().duration,clip:clip.inert&&clip.getAttribute('aria-hidden')==='true'&&getComputedStyle(clip).pointerEvents==='none'&&getComputedStyle(clip).contain.includes('paint'),ringOpacity:Number(getComputedStyle(ring).opacity),ringTransform:getComputedStyle(ring).transform,hostAnimations:card.getAnimations().filter(animation=>animation.effect?.getKeyframes().some(frame=>['transform','translate','scale','opacity'].some(key=>key in frame))).length,canvas:!!card.querySelector('[data-schola-optics-canvas]')});
+    }
+   };
+   const observer=new MutationObserver(read);for(const card of cards)observer.observe(card,{childList:true});
+   window.__stopCardAudit=()=>observer.disconnect();
+  });
   await picker.selectOption('glass');
+  await page.waitForFunction(()=>window.__cardAudit.length===3);
+  const arrivals=await page.evaluate(()=>window.__cardAudit);
+  assert.deepEqual(arrivals.map(x=>x.delay).sort((a,b)=>a-b),[0,55,110]);
+  for(const arrival of arrivals){
+   const {delay,duration,clip,ringOpacity,ringTransform,hostAnimations,canvas,...geometry}=arrival,original=originalCards.find(x=>x.id===geometry.id);
+   assert.equal(duration,520);assert.ok(clip&&ringOpacity>.1&&ringTransform!=='none'&&!canvas&&hostAnimations===0,JSON.stringify(arrival));
+   assert.equal(geometry.label,original.label);assert.equal(geometry.transform,original.transform);assert.equal(geometry.opacity,original.opacity);
+   for(const k of ['w','h','titleX','titleY','titleW','titleH'])assert.ok(Math.abs(geometry[k]-original[k])<.75,k+' '+JSON.stringify({geometry,original}));
+  }
+  await page.screenshot({path:'.qa-studio/ui/'+name+'-cristal-card-arrival.png',animations:'allow'});
+  // Focusing the genuine tool cancels its decoration without invoking it.
+  const firstArrival=cards.filter({has:page.locator('[data-studio-card-arrival-clip]')}).first();
+  const firstId=await firstArrival.getAttribute('data-tool');
+  await firstArrival.focus();
+  const focused=page.locator('#home button.tool[data-tool="'+firstId+'"]');
+  assert.equal(await focused.evaluate(n=>n===document.activeElement),true);
+  assert.equal(await focused.locator('[data-studio-card-arrival-clip]').count(),0);
+  assert.equal(await page.locator('#home').isVisible(),true);
+  await page.evaluate(()=>{
+   window.__stopCardAudit();delete window.__stopCardAudit;delete window.__cardAudit;
+   for(const ring of document.querySelectorAll('[data-studio-card-arrival-ring]'))ring.getAnimations()[0]?.play();
+   document.activeElement?.blur();
+  });
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-card-arrival-clip],[data-studio-card-arrival-static]'));
   await page.waitForFunction(()=>['webgl','fallback'].includes(document.documentElement.dataset.studioOptics),{},{timeout:30000});
   assert.deepEqual(await page.locator('#theme').evaluate(n=>({ink:getComputedStyle(n).color,fill:getComputedStyle(n).backgroundColor})),ink);
   assert.match(await page.locator('#home .tool').first().evaluate(n=>getComputedStyle(n).boxShadow),/inset/);
