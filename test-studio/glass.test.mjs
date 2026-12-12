@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,isNativeCardLight,cardLightOffsets,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -186,4 +186,23 @@ test('GlassCard: home-only decorative spring, three arrivals and fixed tool geom
  assert.match(js,/cards>=MAX_CARDS\|\|cardArrivals\.has\(item\.host\)/);
  assert.match(css,/#home \[data-studio-card-arrival-clip\]\{[^}]*contain:paint;pointer-events:none/);
  assert.doesNotMatch(js,/animate\(node,'tool',true\)/);
+});
+
+test('GlassCard: bounded directional reflection only for public home tools',()=>{
+ const card={matches:s=>s===CARD_CONTOUR_TARGET,closest:()=>null,querySelector:()=>null};
+ assert.equal(isNativeCardLight(card),true);
+ assert.equal(isNativeCardLight({...card,closest:()=>({})}),false);
+ assert.equal(isNativeCardLight({...card,querySelector:()=>({})}),false);
+ assert.equal(isNativeCardLight({...card,matches:()=>false}),false);
+ assert.equal(isNativeCardLight({...card,matches:s=>s===CARD_CONTOUR_TARGET||s===':disabled,[aria-disabled="true"]'}),false);
+ assert.equal(isNativeCardLight(null),false);
+ const r={left:10,top:20,width:200,height:100};
+ assert.deepEqual(cardLightOffsets(r,10,20),{x:5,y:4});
+ assert.deepEqual(cardLightOffsets(r,210,120),{x:-5,y:-4});
+ assert.deepEqual(cardLightOffsets(r,110,70),{x:0,y:0});
+ for(const [x,y] of [[9,70],[211,70],[110,19],[110,121],[NaN,70]])assert.equal(cardLightOffsets(r,x,y),null);
+ assert.equal(cardLightOffsets({...r,width:0},10,20),null);
+ const css=read('studio/glass.css').toString();
+ assert.match(css,/#home button\.tool\[data-tool\]\[data-studio-card-glint\]/);
+ assert.match(css,/box-shadow:var\(--st-card-light\),inset/);
 });

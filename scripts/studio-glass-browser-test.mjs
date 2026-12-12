@@ -72,6 +72,53 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(()=>['webgl','fallback'].includes(document.documentElement.dataset.studioOptics),{},{timeout:30000});
   assert.deepEqual(await page.locator('#theme').evaluate(n=>({ink:getComputedStyle(n).color,fill:getComputedStyle(n).backgroundColor})),ink);
   assert.match(await page.locator('#home .tool').first().evaluate(n=>getComputedStyle(n).boxShadow),/inset/);
+  // Inspect the painted directional inset, not only its CSS variables.
+  const card=cards.first();
+  await card.scrollIntoViewIfNeeded();
+  await page.mouse.move(1,1);
+  const cardState=()=>card.evaluate(n=>{
+   const r=n.getBoundingClientRect(),t=n.querySelector('strong').getBoundingClientRect(),s=getComputedStyle(n);
+   return {rect:[r.x,r.y,r.width,r.height],label:[t.x-r.x,t.y-r.y,t.width,t.height],light:[parseFloat(n.style.getPropertyValue('--studio-card-light-x')),parseFloat(n.style.getPropertyValue('--studio-card-light-y'))],transform:s.transform,scale:s.scale,opacity:s.opacity,shadow:s.boxShadow,glint:n.hasAttribute('data-studio-card-glint')};
+  });
+  const baseCard=await cardState(),[cx,cy,cw,ch]=baseCard.rect;
+  assert.ok(cw>40&&ch>40&&!baseCard.glint);
+  const settleLight=()=>page.waitForFunction(()=>{
+   const n=document.querySelector('[data-studio-card-glint]');if(!n)return false;
+   const first=getComputedStyle(n).boxShadow.replace(/^rgba?\([^)]*\)\s*/,'').replace(/\s*rgba?\([^)]*\)/g,'').split(',')[0];
+   const v=[...first.matchAll(/(-?\d+(?:\.\d+)?)px/g)].map(m=>Number(m[1]));
+   return v.length>=4&&Math.abs(v[0]-parseFloat(n.style.getPropertyValue('--studio-card-light-x')))<.35&&Math.abs(v[1]-parseFloat(n.style.getPropertyValue('--studio-card-light-y')))<.35;
+  });
+  await page.mouse.move(cx+8,cy+8);
+  await page.waitForFunction(()=>parseFloat(document.querySelector('[data-studio-card-glint]')?.style.getPropertyValue('--studio-card-light-x'))>2);
+  await settleLight();const left=await cardState();
+  await page.mouse.move(cx+cw-8,cy+ch-8);
+  await page.waitForFunction(()=>parseFloat(document.querySelector('[data-studio-card-glint]')?.style.getPropertyValue('--studio-card-light-x'))<-2);
+  await settleLight();const right=await cardState();
+  assert.ok(left.glint&&right.glint&&left.light[0]>2&&right.light[0]<-2&&left.light[1]>1&&right.light[1]<-1,JSON.stringify({left,right}));
+  assert.notEqual(left.shadow,right.shadow);
+  for(const current of [left,right]){
+   assert.equal(current.transform,'none');assert.equal(current.scale,'none');assert.equal(current.opacity,baseCard.opacity);
+   for(const k of ['rect','label'])assert.ok(current[k].every((v,i)=>Math.abs(v-baseCard[k][i])<.75),k+' '+JSON.stringify({current,baseCard}));
+  }
+  await capture('card-rim-light');
+  await page.mouse.move(1,1);
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-card-glint]'));
+  assert.ok((await cardState()).light.every(Number.isNaN));
+  // Emulate touch pointer cancellation without invoking the tool or
+  // changing any document. The genuine mouse interaction above is separate.
+  await card.dispatchEvent('pointerdown',{pointerType:'touch',isPrimary:true,pointerId:31,button:0,clientX:cx+8,clientY:cy+8,bubbles:true});
+  await page.waitForFunction(()=>!!document.querySelector('[data-studio-card-glint]'));
+  await card.dispatchEvent('pointercancel',{pointerType:'touch',isPrimary:true,pointerId:31,button:0,clientX:cx+8,clientY:cy+8,bubbles:true});
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-card-glint]'));
+  assert.equal(await page.locator('#home').isVisible(),true);
+  // Reduced motion still leaves the native tool active but does not track it.
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+  await page.mouse.move(cx+8,cy+8);
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));
+  assert.equal(await page.locator('[data-studio-card-glint]').count(),0);
+  await page.mouse.move(1,1);await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches);
   assert.equal(await page.locator('#accent').evaluate(n=>getComputedStyle(n).appearance),'none');
   await page.locator('#search').fill('Dividir');
   assert.equal(await page.locator('[data-tool="split"]').isVisible(),true);
@@ -442,7 +489,7 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure'),'#exportHelp');
   await page.evaluate(()=>{window.__stopDisclosureAudit();delete window.__stopDisclosureAudit;delete window.__disclosureAudit;});
   await picker.selectOption('classic');
-  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint],[data-studio-card-glint]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).
