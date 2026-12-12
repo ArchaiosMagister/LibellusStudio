@@ -128,3 +128,13 @@ Se traslada el reflejo direccional CSS validado en Schola #213 a la búsqueda p�
 ### Cristal: novena fase, GlassPopover en ajustes
 
 Se traslada la función MORPH de AppNotas #104, con los dos ejes de expansión y la calma del motor original MIT bd3f621. Se limita a los contornos de los desplegables Dividir documento y Ajustes de OCR (650 ms), sin escalar su contenido, mover sus campos ni capturar documentos. Se excluyen vistas previas, metadatos, anotaciones, seguridad, páginas y formularios de exportación. Un contorno inerte como máximo, reversible con el estilo, cancelable al interactuar, cerrar, desplazar, cambiar de paleta o activar movimiento reducido. Pruebas numéricas y de apertura por teclado, geometría, foco, selección nativa y tres páginas de un PDF ficticio, sin cambiar el código documental. Pendiente CI completa y revisión visual.
+
+
+### Cristal: décima fase, continuidad elástica de los selectores
+
+Los contornos de las opciones segmentadas de Studio conservan el resorte slide del motor MIT fijado y sus 440 ms. Si se interrumpe una transición con otra selección, el nuevo desplazamiento parte del rectángulo efectivamente pintado, antes de cancelar el resorte anterior. Solo se mide y anima el span decorativo recortado e inerte; los radios, select oculto autoritativo, foco, teclado, páginas, miniaturas y áreas documentales permanecen intactos. Los cambios de dimensiones, tema/acento, edición precisa, diálogo, pérdida de foco de ventana, suspensión y movimiento reducido cancelan la trayectoria. Pruebas numéricas y reales con un PDF ficticio de tres páginas, cambio nativo de modo de división, pausa a 110 ms y segunda selección por flecha de teclado, continuidad geométrica y estado original del documento. Los recursos de publicación y caché se regeneran mediante el build existente. Pendiente CI completa y revisión visual.
+
+
+#### Auditoría del cambio de geometría en el selector de división
+
+La ejecución 48986528240 agotó el plazo esperando el primer resorte en el cambio de cantidad de páginas a intervalos. La función nativa refreshSplit oculta el segundo campo de la rejilla auto-fit, por lo que cambia la anchura del grupo. Es precisamente una condición de ajuste instantáneo, no de continuidad sobre una geometría obsoleta. La prueba ahora verifica primero el cambio real de layout y la alineación inmediata si cambia el tamaño. A continuación exige el resorte interrumpido entre intervalos y pares/impares, que conservan la misma columna de opciones, con retorno mediante ArrowLeft y umbral original de 1,5 px. Se añade diagnóstico de la geometría si no comienza la transición. No se modifica la lógica de división ni se retiran las comprobaciones de continuidad; nueva CI pendiente.
