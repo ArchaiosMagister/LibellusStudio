@@ -580,3 +580,14 @@ main:has(>#workspace:not([hidden]),>#wordWorkspace:not([hidden]))>header .brand 
 #wordWorkspace #wordNumberBlock{margin-top:8px;line-height:1.4}
 @media(max-width:480px){#wordWorkspace .workspace-actions{width:100%}#wordWorkspace #wordClear{min-width:44px}}
 @media(forced-colors:active){#wordWorkspace .word-switch input{appearance:auto;-webkit-appearance:checkbox;width:19px;height:19px;flex-basis:19px;background:none;border:0}}
+
+/* Split mode labels are native commands, not abbreviations. Let the
+   selector wrap its whole buttons before splitting a word. This also
+   handles narrow inspectors on desktop and both appearance modes. */
+#workspace .segments[data-segments="splitMode"]>button{
+  flex:1 1 112px;min-width:min(100%,112px);
+  overflow-wrap:normal;word-break:normal;hyphens:none
+}
+@media(max-width:480px){
+  #workspace #splitPanel .fields>.segmented-field:has(>[data-segments="splitMode"]){grid-column:1/-1}
+}
