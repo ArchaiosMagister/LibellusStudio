@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -171,4 +171,19 @@ test('GlassTabs y GlassFilters: continuidad geométrica del contorno nativo',()=
  assert.equal(rimTransition(to,to),'translate(0px,0px) scale(1,1)');
  for(const invalid of [null,[],[1,2,3],[NaN,0,80,44],[0,0,0,44],[0,0,80,Infinity]])assert.equal(rimTransition(invalid,to),null);
  assert.equal(rimTransition(from,[0,0,1,44]),null);
+});
+
+test('GlassCard: home-only decorative spring, three arrivals and fixed tool geometry',()=>{
+ assert.equal(CARD_CONTOUR_TARGET,'#home button.tool[data-tool]');
+ assert.equal(CARD_CONTOUR_MS,520);assert.equal(CARD_CONTOUR_STAGGER,55);assert.equal(MAX_CARD_ARRIVALS,3);
+ const step=(s,target,{omega,zeta},dt)=>{const d=s.x-target,wd=omega*Math.sqrt(1-zeta*zeta),b=(s.v+zeta*omega*d)/wd,e=Math.exp(-zeta*omega*dt),c=Math.cos(wd*dt),sin=Math.sin(wd*dt),x=(d*c+b*sin)*e;s.x=target+x;s.v=e*wd*(b*c-d*sin)-zeta*omega*x;};
+ const frames=cardContourFrames(step,{omega:18,zeta:.65});
+ assert.equal(frames[0].opacity,0);assert.deepEqual(frames.at(-1),{transform:'none',opacity:0});
+ assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=.85&&!f.transform.includes('NaN')));
+ assert.ok(frames.some(f=>f.opacity>.6)&&frames.some(f=>f.transform.startsWith('scale(1.00')));
+ const js=read('studio/glass/studio.js').toString(),css=read('studio/glass.css').toString();
+ assert.match(js,/ring\.animate\(cardContourFrames\(engine\.stepSpring,engine\.SPRINGS\.press\)/);
+ assert.match(js,/cards>=MAX_CARDS\|\|cardArrivals\.has\(item\.host\)/);
+ assert.match(css,/#home \[data-studio-card-arrival-clip\]\{[^}]*contain:paint;pointer-events:none/);
+ assert.doesNotMatch(js,/animate\(node,'tool',true\)/);
 });
