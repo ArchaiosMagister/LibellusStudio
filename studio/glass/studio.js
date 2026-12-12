@@ -23,6 +23,12 @@ const VARS=['--studio-rim-x','--studio-rim-y','--studio-rim-w','--studio-rim-h',
 const GLEAM=['--studio-gleam-x','--studio-gleam-y'];
 const FIELD_GLEAM=['--studio-field-light-x','--studio-field-light-y'];
 const CARD_GLEAM=['--studio-card-light-x','--studio-card-light-y'];
+const COMMAND_GLEAM=['--studio-command-light-x','--studio-command-light-y'];
+// Fixed navigation, not document edits, zoom/crop, annotation or export.
+export const COMMAND_LIGHT_TARGETS='#workspace button#layoutToggle,#navigation>button:is(#prev,#next)';
+export function isNativeCommandLight(node){
+ return Boolean(node?.matches?.(COMMAND_LIGHT_TARGETS)&&!node.closest(EXCLUDED+',[hidden],[inert],[data-schola-optics-ready],[data-studio-motion],[data-studio-rim]')&&!node.matches(':disabled,[aria-disabled="true"]')&&!node.querySelector('input,textarea,select,button,a[href],iframe,[contenteditable],canvas,[data-studio-swap-label]'));
+}
 // Public tool search and appearance only. Never read or light a filename,
 // security field, page editor, document text or annotation.
 const FIELD_TARGETS='#home input#search[type="search"],header select:is(#accent,#glassStyle):not([multiple]):not([size])';
@@ -459,7 +465,10 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
    a.finished.catch(()=>{}).finally(()=>{if(animations.get(node)===a){animations.delete(node);delete node.dataset.studioMotion;}schedule();});
   }catch{}
  }
- function removeGleam(){if(gleamFrame)cancelAnimationFrame(gleamFrame);gleamFrame=0;point=null;if(gleam){restore(gleam.node,gleam.vars);delete gleam.node.dataset.studioGleam;delete gleam.node.dataset.studioFieldGlint;delete gleam.node.dataset.studioCardGlint;gleam=null;}}
+ function removeGleam(){if(gleamFrame)cancelAnimationFrame(gleamFrame);gleamFrame=0;point=null;if(gleam){restore(gleam.node,gleam.vars);delete gleam.node.dataset.studioGleam;delete gleam.node.dataset.studioFieldGlint;delete gleam.node.dataset.studioCardGlint;delete gleam.node.dataset.studioCommandGlint;gleam=null;}}
+ function commandLightEligible(node){
+  return motionAllowed()&&isNativeCommandLight(node)&&!(swap&&node===layout);
+ }
  function paintGleam(){
   gleamFrame=0;if(!moving()||!gleam||!point){removeGleam();return;}
   const r=rect(gleam.node);if(!r||!gleam.card&&gleam.node.dataset.scholaOpticsReady){removeGleam();return;}
@@ -470,6 +479,14 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
    gleam.node.style.setProperty(CARD_GLEAM[0],light.x.toFixed(2)+'px');
    gleam.node.style.setProperty(CARD_GLEAM[1],light.y.toFixed(2)+'px');
    gleam.node.dataset.studioCardGlint='';return;
+  }
+  if(gleam.command){
+   if(!commandLightEligible(gleam.node)){removeGleam();return;}
+   const light=cardLightOffsets(r,point.x,point.y);
+   if(!light){removeGleam();return;}
+   gleam.node.style.setProperty(COMMAND_GLEAM[0],light.x.toFixed(2)+'px');
+   gleam.node.style.setProperty(COMMAND_GLEAM[1],light.y.toFixed(2)+'px');
+   gleam.node.dataset.studioCommandGlint='';return;
   }
   if(gleam.field){
    if(!isNativeGlassField(gleam.node)||doc.querySelector('dialog[open]')||doc.body.matches('.print-expanded,.annotation-expanded')){removeGleam();return;}
@@ -485,14 +502,14 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  function follow(event){
   if(!moving()||!event.isPrimary||event.type!=='pointerdown'&&event.pointerType==='touch')return;
   const field=event.target?.closest?.(FIELD_TARGETS),node=field||event.target?.closest?.(BUTTONS);
-  const card=Boolean(!field&&node?.matches(CARD_CONTOUR_TARGET));
+  const card=Boolean(!field&&node?.matches(CARD_CONTOUR_TARGET)),command=Boolean(!field&&!card&&node?.matches(COMMAND_LIGHT_TARGETS));
   if(!node||!rect(node)||node.closest(EXCLUDED)||!card&&node.dataset.scholaOpticsReady||node.matches(':disabled,[aria-disabled="true"]')||
-   card&&(!motionAllowed()||!isNativeCardLight(node)||cardArrivals.has(node))||
+   card&&(!motionAllowed()||!isNativeCardLight(node)||cardArrivals.has(node))||command&&!commandLightEligible(node)||
    field&&(!isNativeGlassField(field)||doc.querySelector('dialog[open]')||doc.body.matches('.print-expanded,.annotation-expanded'))){removeGleam();return;}
   if(event.type==='pointerdown'&&event.button!==0)return;
-  if(gleam?.node!==node||gleam?.field!==Boolean(field)||gleam?.card!==card){
-   removeGleam();if(!field&&!card&&getComputedStyle(node).backgroundImage!=='none')return;
-   gleam={node,field:Boolean(field),card,vars:vars(node,field?FIELD_GLEAM:card?CARD_GLEAM:GLEAM)};
+  if(gleam?.node!==node||gleam?.field!==Boolean(field)||gleam?.card!==card||gleam?.command!==command){
+   removeGleam();if(!field&&!card&&!command&&getComputedStyle(node).backgroundImage!=='none')return;
+   gleam={node,field:Boolean(field),card,command,vars:vars(node,field?FIELD_GLEAM:card?CARD_GLEAM:command?COMMAND_GLEAM:GLEAM)};
   }
   point={x:event.clientX,y:event.clientY};if(!gleamFrame)gleamFrame=requestAnimationFrame(paintGleam);
  }
@@ -514,9 +531,10 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   }
   if(disclosure&&!disclosure.node.isConnected)stopDisclosure();
   const key=theme()+'|'+accent(),changed=Boolean(appearanceKey&&appearanceKey!==key);
-  if(changed){clearCardArrivals();stopRimMotion();stopPopup();if(gleam?.field||gleam?.card)removeGleam();stopSwap();localSweep();}
+  if(changed){clearCardArrivals();stopRimMotion();stopPopup();if(gleam?.field||gleam?.card||gleam?.command)removeGleam();stopSwap();localSweep();}
   if(gleam?.field&&(!rect(gleam.node)||!isNativeGlassField(gleam.node)||doc.querySelector('dialog[open]')||doc.body.matches('.print-expanded,.annotation-expanded')))removeGleam();
   if(gleam?.card&&(!rect(gleam.node)||!isNativeCardLight(gleam.node)||!motionAllowed()||cardArrivals.has(gleam.node)))removeGleam();
+  if(gleam?.command&&(!rect(gleam.node)||!commandLightEligible(gleam.node)))removeGleam();
   appearanceKey=key;
   if(!motionAllowed()){clearCardArrivals();stopRimMotion();stopPopup();stopSwap();stopSweep();}
   if(popup&&(!popup.node.open||!rect(popup.node)||popup.clip.parentNode!==popup.node))stopPopup();
@@ -547,9 +565,10 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  // Observe stable option/control nodes only, not PDF/page thumbnail DOM.
  for(const node of doc.querySelectorAll('#home,#workspace,#wordWorkspace,#statusBar,header .header-tools>button,#home .tool,'+GROUPS+','+GROUPS.split(',').map(s=>s+'>button').join(',')+','+DISCLOSURES))
   observer.observe(node,{attributes:true,attributeFilter:['hidden','open','class','disabled','aria-checked','aria-pressed','data-kind']});
- picker.addEventListener('change',()=>{stopPopup();if(MODES.has(picker.value)){choice=picker.value;try{localStorage.setItem(key,choice);}catch{}}render();},{signal});
+ picker.addEventListener('change',()=>{if(gleam?.command)removeGleam();stopPopup();if(MODES.has(picker.value)){choice=picker.value;try{localStorage.setItem(key,choice);}catch{}}render();},{signal});
  for(const q of [motion,transparency,contrast,forced])q.addEventListener('change',schedule,{signal});
  doc.addEventListener('click',event=>{
+  if(gleam?.command)removeGleam();
   const details=event.target?.closest?.('summary')?.parentElement;
   if(details?.matches(DISCLOSURES)&&!event.target?.closest?.('button,a,input,select,textarea,[contenteditable]')&&!event.defaultPrevented){
    if(details.matches(POPUP_TARGETS))stopPopup();
@@ -572,14 +591,14 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   schedule();
  },{signal,capture:true});
  function interrupt(event){if(gleam?.card&&!motionAllowed())removeGleam();for(const host of [...cardArrivals.keys()])if(host.contains(event.target))clearCardArrival(host);if(popup&&(popup.node.contains(event.target)||!motionAllowed()))stopPopup();if(swap&&layout?.contains(event.target))stopSwap();if(!motionAllowed()){clearCardArrivals();stopSwap();stopSweep();}if(disclosure?.node.contains(event.target)&&!event.target.closest('summary'))stopDisclosure();for(const node of [...animations.keys()])if(node.contains(event.target))cancel(node);schedule();}
- doc.addEventListener('focusin',interrupt,{signal,capture:true});doc.addEventListener('focusout',schedule,{signal,capture:true});doc.addEventListener('pointerdown',interrupt,{signal,capture:true,passive:true});
+ doc.addEventListener('focusin',event=>{if(gleam?.command)removeGleam();interrupt(event);},{signal,capture:true});doc.addEventListener('focusout',()=>{if(gleam?.command)removeGleam();schedule();},{signal,capture:true});doc.addEventListener('pointerdown',interrupt,{signal,capture:true,passive:true});
  for(const type of ['pointerover','pointermove','pointerdown'])doc.addEventListener(type,follow,{signal,capture:true,passive:true});
  for(const type of ['pointerout','pointerup','pointercancel'])doc.addEventListener(type,leave,{signal,capture:true,passive:true});
  doc.addEventListener('change',event=>{if(gleam?.field&&gleam.node===event.target)removeGleam();},{signal,capture:true});
- doc.addEventListener('scroll',()=>{clearCardArrivals();stopPopup();if(gleam?.field||gleam?.card)removeGleam();},{signal,capture:true,passive:true});
- window.addEventListener('resize',()=>{clearCardArrivals();stopPopup();if(gleam?.field||gleam?.card)removeGleam();stopSwap();stopSweep();stopDisclosure();stopRimMotion();schedule();},{signal,passive:true});
- window.addEventListener('scroll',()=>{clearCardArrivals();stopPopup();if(gleam?.field||gleam?.card)removeGleam();stopSwap();stopSweep();schedule();},{signal,passive:true});
- for(const type of ['wheel','touchmove'])doc.addEventListener(type,()=>{if(gleam?.card)removeGleam();},{signal,capture:true,passive:true});
+ doc.addEventListener('scroll',()=>{clearCardArrivals();stopPopup();if(gleam?.field||gleam?.card||gleam?.command)removeGleam();},{signal,capture:true,passive:true});
+ window.addEventListener('resize',()=>{clearCardArrivals();stopPopup();if(gleam?.field||gleam?.card||gleam?.command)removeGleam();stopSwap();stopSweep();stopDisclosure();stopRimMotion();schedule();},{signal,passive:true});
+ window.addEventListener('scroll',()=>{clearCardArrivals();stopPopup();if(gleam?.field||gleam?.card||gleam?.command)removeGleam();stopSwap();stopSweep();schedule();},{signal,passive:true});
+ for(const type of ['wheel','touchmove'])doc.addEventListener(type,()=>{if(gleam?.card||gleam?.command)removeGleam();},{signal,capture:true,passive:true});
  window.addEventListener('blur',()=>{clearCardArrivals();stopRimMotion();stopPopup();stopSwap();stopSweep();removeGleam();},{signal});doc.addEventListener('visibilitychange',schedule,{signal});
  window.addEventListener('storage',event=>{if(event.key===key){try{choice=readStyle(localStorage,key);}catch{}schedule();}},{signal});
  window.addEventListener('pagehide',()=>{stopOptics();cancelAll();clearRims();removeGleam();},{signal});

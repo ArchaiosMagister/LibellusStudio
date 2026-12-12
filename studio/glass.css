@@ -121,6 +121,19 @@
    transition:scale .34s var(--studio-press-spring,cubic-bezier(.2,.8,.2,1.15)),box-shadow .24s ease;
   }
   html[data-studio-style="glass"] :is(header .header-tools>button,.segments>button,.annotation-tools>button,#layoutToggle,#prev,#next,#selectRange,#editPreview,#goNumber,#goMetadata,#annotationPrev,#annotationNext,#annotationZoomIn,#annotationZoomOut,#annotationZoomReset,#printPrev,#printNext,#printZoomIn,#printZoomOut,#printZoomReset,#dismissStatus):not([data-schola-optics-host],:disabled):active{scale:.98}
+  /* The layout and page-group commands receive a bounded interior
+     reflection instead of replacing their native background with a sheen. */
+  html[data-studio-style="glass"] :is(#workspace button#layoutToggle,#navigation>button:is(#prev,#next)):not([data-schola-optics-ready]){
+   --st-command-light:inset 0 0 7px -3px rgb(255 255 255 / 0);
+   box-shadow:var(--st-command-light),inset 0 1px 0 var(--st-shine),0 2px 6px var(--st-depth);
+   transition:scale .34s var(--studio-press-spring,cubic-bezier(.2,.8,.2,1.15)),box-shadow .21s cubic-bezier(.2,.8,.2,1);
+  }
+  html[data-studio-style="glass"] :is(#workspace button#layoutToggle,#navigation>button:is(#prev,#next))[data-studio-command-glint]:not([data-schola-optics-ready],:disabled,[aria-disabled="true"]){
+   --st-command-light:inset var(--studio-command-light-x,0px) var(--studio-command-light-y,0px) 7px -3px rgb(255 255 255 / .95);
+  }
+  html[data-theme="dark"][data-studio-style="glass"] :is(#workspace button#layoutToggle,#navigation>button:is(#prev,#next))[data-studio-command-glint]:not([data-schola-optics-ready],:disabled,[aria-disabled="true"]){
+   --st-command-light:inset var(--studio-command-light-x,0px) var(--studio-command-light-y,0px) 7px -3px color-mix(in srgb,var(--accent) 45%,white);
+  }
   html[data-studio-style="glass"] [data-studio-gleam]:not([data-schola-optics-ready]){
    background-image:radial-gradient(ellipse at var(--studio-gleam-x,50%) var(--studio-gleam-y,25%),var(--st-gloss),transparent 74%);
    box-shadow:inset 0 1px 0 var(--st-shine),0 4px 12px var(--st-depth);

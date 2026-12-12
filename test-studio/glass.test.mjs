@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,isNativeCardLight,cardLightOffsets,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,isNativeCardLight,COMMAND_LIGHT_TARGETS,isNativeCommandLight,cardLightOffsets,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -205,4 +205,19 @@ test('GlassCard: bounded directional reflection only for public home tools',()=>
  const css=read('studio/glass.css').toString();
  assert.match(css,/#home button\.tool\[data-tool\]\[data-studio-card-glint\]/);
  assert.match(css,/box-shadow:var\(--st-card-light\),inset/);
+});
+
+test('GlassButton: fixed layout and page-group commands receive a bounded CSS-only rim',()=>{
+ assert.equal(COMMAND_LIGHT_TARGETS,'#workspace button#layoutToggle,#navigation>button:is(#prev,#next)');
+ const command={matches:s=>s===COMMAND_LIGHT_TARGETS,closest:()=>null,querySelector:()=>null};
+ assert.equal(isNativeCommandLight(command),true);
+ assert.equal(isNativeCommandLight(null),false);
+ assert.equal(isNativeCommandLight({...command,matches:()=>false}),false);
+ assert.equal(isNativeCommandLight({...command,matches:s=>s===COMMAND_LIGHT_TARGETS||s===':disabled,[aria-disabled="true"]'}),false);
+ assert.equal(isNativeCommandLight({...command,closest:()=>({})}),false);
+ assert.equal(isNativeCommandLight({...command,querySelector:()=>({})}),false);
+ const css=read('studio/glass.css').toString();
+ assert.match(css,/box-shadow:var\(--st-command-light\),inset 0 1px 0 var\(--st-shine\),0 2px 6px var\(--st-depth\)/);
+ assert.match(css,/data-studio-command-glint/);
+ assert.match(css,/--studio-command-light-x,0px/);
 });

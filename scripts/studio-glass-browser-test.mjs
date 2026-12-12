@@ -443,7 +443,52 @@ export async function testStudioGlass({browser,url,file,name}){
   await capture('organize-export');
 
   const layout=page.locator('#layoutToggle');
-  await layout.scrollIntoViewIfNeeded();
+  await page.bringToFront();
+  await layout.scrollIntoViewIfNeeded();await layout.blur();
+  await page.mouse.move(1,1);
+  await page.waitForFunction(()=>!document.querySelector('[data-studio-swap-label],[data-studio-command-glint]'));
+  // Audit the real native layout command. The new CSS-only light must
+  // not replace its fill, resize the button, or modify its action.
+  {
+   const stable=await layout.evaluate(n=>new Promise(resolve=>{
+    let last='',count=0,frames=0;
+    const tick=()=>{const r=n.getBoundingClientRect(),v=visualViewport,key=[r.left,r.top,r.width,r.height,scrollX,scrollY,v?.offsetLeft,v?.offsetTop,v?.width,v?.height].map(x=>Number(x||0).toFixed(2)).join('/');
+     count=last===key?count+1:0;last=key;
+     if(count>=6||++frames>=180)resolve({stable:count>=6,w:r.width,h:r.height,visible:r.left<innerWidth&&r.right>0&&r.top<innerHeight&&r.bottom>0});else requestAnimationFrame(tick);
+    };requestAnimationFrame(tick);
+   }));
+   assert.ok(stable.stable&&stable.visible&&stable.w>12&&stable.h>12,JSON.stringify(stable));
+   const snapshot=()=>layout.evaluate(n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n),range=document.createRange();range.selectNodeContents(n);const q=range.getBoundingClientRect();return {geometry:[r.x,r.y,r.width,r.height],label:[q.x-r.x,q.y-r.y,q.width,q.height],ink:s.color,fill:s.backgroundColor,image:s.backgroundImage,shadow:s.boxShadow,pressed:n.getAttribute('aria-pressed'),text:n.textContent,optical:!!n.closest('[data-schola-optics-ready]')||!!n.querySelector('[data-schola-optics-canvas]')};});
+   const pointer=(type,side,pointerType='mouse')=>layout.evaluate((n,{type,side,pointerType})=>{
+    const r=n.getBoundingClientRect(),ratio=side==='left'?.1:.9;
+    n.dispatchEvent(new PointerEvent(type,{bubbles:true,isPrimary:true,pointerType,pointerId:73,button:0,clientX:r.left+r.width*ratio,clientY:r.top+r.height*ratio}));
+   },{type,side,pointerType});
+   const settled=async sign=>{
+    try{await page.waitForFunction(sign=>{
+     const n=document.querySelector('#layoutToggle');if(!n?.hasAttribute('data-studio-command-glint'))return false;
+     const x=parseFloat(n.style.getPropertyValue('--studio-command-light-x')),y=parseFloat(n.style.getPropertyValue('--studio-command-light-y'));
+     const first=getComputedStyle(n).boxShadow.match(/(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px/);
+     return x*sign>3&&y*sign>2&&first&&Math.abs(Number(first[1])-x)<.35&&Math.abs(Number(first[2])-y)<.35;
+    },sign,{timeout:10000});}
+    catch(error){throw Error(name+' command reflection '+sign+': '+JSON.stringify(await snapshot()),{cause:error});}
+   };
+   const before=await snapshot();assert.equal(before.optical,false);
+   await pointer('pointermove','left');await settled(1);const left=await snapshot();
+   await pointer('pointermove','right');await settled(-1);const right=await snapshot();
+   assert.notEqual(left.shadow,before.shadow);assert.notEqual(left.shadow,right.shadow);
+   for(const current of [left,right]){
+    for(const key of ['geometry','label'])assert.ok(current[key].every((v,i)=>Math.abs(v-before[key][i])<.75),JSON.stringify({current,before}));
+    for(const key of ['ink','fill','image','pressed','text','optical'])assert.equal(current[key],before[key]);
+   }
+   await capture('layout-command-rim');
+   await layout.focus();await page.waitForFunction(()=>!document.querySelector('[data-studio-command-glint]'));
+   await layout.blur();
+   await pointer('pointerdown','left','touch');await page.waitForFunction(()=>document.querySelector('#layoutToggle').hasAttribute('data-studio-command-glint'));
+   await pointer('pointercancel','left','touch');await page.waitForFunction(()=>!document.querySelector('[data-studio-command-glint]'));
+   await pointer('pointermove','right','touch');assert.equal(await layout.getAttribute('data-studio-command-glint'),null);
+   assert.equal(await layout.getAttribute('aria-pressed'),before.pressed);
+   assert.equal(await page.locator('.page-card').count(),3);
+  }
   const pressedBefore=await layout.getAttribute('aria-pressed');
   await page.evaluate(()=>{
    const button=document.querySelector('#layoutToggle');window.__swapAudit=null;
@@ -489,7 +534,7 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure'),'#exportHelp');
   await page.evaluate(()=>{window.__stopDisclosureAudit();delete window.__stopDisclosureAudit;delete window.__disclosureAudit;});
   await picker.selectOption('classic');
-  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint],[data-studio-card-glint]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint],[data-studio-card-glint],[data-studio-command-glint]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).
