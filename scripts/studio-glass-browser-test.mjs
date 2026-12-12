@@ -216,8 +216,34 @@ export async function testStudioGlass({browser,url,file,name}){
    const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();
    return Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2&&Math.abs(a.width-b.width)<1;
   });
-  // Stop the real first radio transition partway through and interrupt
-  // it with keyboard navigation. The select remains authoritative.
+  // "Cantidad de paginas" has a second field in an auto-fit grid.
+  // Choosing intervals removes that field, so the group changes width.
+  // Exercise that actual layout change first; a contour must snap to
+  // the new geometry instead of travelling across an obsolete grid.
+  const layoutAudit=()=>group.evaluate(g=>{
+   const r=g.getBoundingClientRect(),ring=g.querySelector('[data-studio-rim-ring]'),selected=g.querySelector('button[aria-checked="true"]');
+   const a=ring?.getBoundingClientRect(),b=selected?.getBoundingClientRect();
+   return {w:r.width,h:r.height,animation:!!ring?.getAnimations().length,aligned:!!a&&!!b&&Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2&&Math.abs(a.width-b.width)<1,selected:selected?.dataset.value};
+  });
+  const oldLayout=await layoutAudit();
+  await options.nth(1).click();
+  assert.equal(await page.locator('#splitMode').inputValue(),'intervals');
+  assert.equal(await page.locator('#splitSizeRow').evaluate(n=>n.hidden),true);
+  assert.equal(await page.locator('#splitIntervalsRow').evaluate(n=>n.hidden),false);
+  await page.waitForFunction(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))));
+  const newLayout=await layoutAudit();
+  if(Math.abs(oldLayout.w-newLayout.w)>1||Math.abs(oldLayout.h-newLayout.h)>1){
+   assert.ok(newLayout.aligned&&!newLayout.animation,'Changed grid must snap: '+JSON.stringify({oldLayout,newLayout}));
+  }
+  await page.waitForFunction(()=>{
+   const g=document.querySelector('[data-segments="splitMode"]'),ring=g?.querySelector('[data-studio-rim-ring]'),selected=g?.querySelector('button[aria-checked="true"]');
+   if(!ring||!selected||ring.getAnimations().length)return false;
+   const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();
+   return Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2&&Math.abs(a.width-b.width)<1;
+  });
+  // Intervals and parity both keep the second grid column hidden.
+  // Stop a genuine stable-layout transition and interrupt it by keyboard.
+  // The select remains authoritative.
   await page.evaluate(()=>{
    const group=document.querySelector('[data-segments="splitMode"]');
    const box=n=>{const r=n.getBoundingClientRect(),g=group.getBoundingClientRect();return [r.x-g.x,r.y-g.y,r.width,r.height];};
@@ -231,13 +257,15 @@ export async function testStudioGlass({browser,url,file,name}){
    });observer.observe(group,{attributes:true,attributeFilter:['style']});
    window.__stopRimAudit=()=>observer.disconnect();
   });
-  const button=options.nth(1);
+  const button=options.nth(2);
   await button.click();
   const selected=await button.getAttribute('data-value');
   assert.equal(await page.locator('#splitMode').inputValue(),selected);
   assert.equal(await button.getAttribute('aria-checked'),'true');
-  await page.waitForFunction(()=>window.__rimAudit.samples.length===1);
-  await button.press('ArrowRight');
+  await page.waitForFunction(()=>window.__rimAudit.samples.length===1).catch(async error=>{
+   throw Error('Stable split selection did not animate: '+JSON.stringify({before:newLayout,after:await layoutAudit(),audit:await page.evaluate(()=>window.__rimAudit)}),{cause:error});
+  });
+  await button.press('ArrowLeft');
   const next=group.locator('button[role="radio"][aria-checked="true"]');
   assert.equal(await next.count(),1);
   assert.equal(await page.locator('#splitMode').inputValue(),await next.getAttribute('data-value'));
@@ -245,7 +273,7 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(()=>window.__rimAudit.samples.length===2);
   const continuity=await page.evaluate(()=>window.__rimAudit),[first,second]=continuity.samples;
   const diff=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
-  assert.equal(first.index,1);assert.equal(second.index,2);
+  assert.equal(first.index,2);assert.equal(second.index,1);
   assert.equal(first.duration,440);assert.equal(second.duration,440);
   assert.ok(first.inert&&second.inert&&first.pointer==='none'&&second.pointer==='none');
   assert.ok(diff(first.actual,continuity.initial)>1&&diff(first.actual,first.target)>1,JSON.stringify(continuity));
