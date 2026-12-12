@@ -289,10 +289,40 @@ export async function testStudioGlass({browser,url,file,name}){
    const a=selected.getBoundingClientRect(),b=ring.getBoundingClientRect();return !ring.getAnimations().length&&Math.abs(a.width-b.width)<1&&Math.abs(a.left-b.left)<2&&Math.abs(a.top-b.top)<2;
   });
   await settled();await capture('split-blue-tablet');
-  await page.setViewportSize({width:320,height:780});await group.scrollIntoViewIfNeeded();await settled();
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'clipped selection at 320px');
-  await capture('split-blue-phone');
+  // Check real text ranges: every whole word must stay on one line
+  // inside the actual clickable button, not merely avoid page overflow.
+  const readableSplit=async width=>{
+   await page.setViewportSize({width,height:780});await group.scrollIntoViewIfNeeded();
+   if(await picker.inputValue()==='glass')await settled();
+   const audit=await group.evaluate(g=>{
+    const buttons=[...g.querySelectorAll('button[role="radio"]')];
+    return {overflow:document.documentElement.scrollWidth>innerWidth+2,buttons:buttons.map(n=>{
+     const r=n.getBoundingClientRect(),walker=document.createTreeWalker(n,NodeFilter.SHOW_TEXT),words=[];
+     for(let t=walker.nextNode();t;t=walker.nextNode())for(const match of t.textContent.matchAll(/\S+/g)){
+      const range=document.createRange();range.setStart(t,match.index);range.setEnd(t,match.index+match[0].length);
+      const rects=[...range.getClientRects()].filter(a=>a.width>0&&a.height>0);
+      words.push({word:match[0],lines:new Set(rects.map(a=>Math.round(a.top))).size,fit:rects.every(a=>a.left>=r.left-1&&a.right<=r.right+1&&a.top>=r.top-1&&a.bottom<=r.bottom+1)});
+     }
+     return {label:n.textContent,height:r.height,words};
+    })};
+   });
+   assert.equal(audit.overflow,false,'Horizontal overflow '+width);
+   assert.equal(audit.buttons.length,3);
+   for(const button of audit.buttons)assert.ok(button.height>=44&&button.words.length&&button.words.every(w=>w.lines===1&&w.fit),'Split label '+width+' '+JSON.stringify(button));
+   assert.deepEqual(audit.buttons.map(b=>b.label),['N.º de páginas','Intervalos','Pares e impares']);
+   assert.equal(await page.locator('.page-card').count(),3);
+  };
+  for(const width of [320,360,390])await readableSplit(width);
+  await readableSplit(320);await capture('split-blue-phone');
+  await picker.selectOption('classic');
+  await page.waitForFunction(()=>document.documentElement.dataset.studioStyle==='classic');
+  await readableSplit(320);
+  assert.equal(await group.locator('[data-studio-rim-clip]').count(),0);
+  await picker.selectOption('glass');
+  await page.waitForFunction(()=>document.documentElement.dataset.studioStyle==='glass');
   await page.setViewportSize({width:820,height:1180});
+  await group.scrollIntoViewIfNeeded();await settled();
+  assert.equal(await page.locator('#splitMode').inputValue(),await group.locator('button[aria-checked="true"]').getAttribute('data-value'));
   await page.locator('#homeButton').click();
   await page.locator('[data-tool="organize"]').click();
   await page.waitForFunction(()=>!document.querySelector('#exportAll').disabled&&document.querySelectorAll('.page-card').length===3,{},{timeout:60000});
