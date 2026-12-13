@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,isNativeCardLight,COMMAND_LIGHT_TARGETS,isNativeCommandLight,cardLightOffsets,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
+import {STYLE_KEY,readStyle,wantsGlass,studioSnapshot,opticalAlpha,contrastRatio,parseComputedColor,DISCLOSURE_SPRING,TOAST_ARRIVE,readOnlyDisclosure,disclosureCurve,layoutLabelState,glassSwapFrames,popoverRimFrames,isNativeGlassField,fieldLightOffsets,SWITCH_SPRING,SWITCH_MS,switchCurve,CARD_CONTOUR_TARGET,isNativeCardLight,touchEchoBounds,COMMAND_LIGHT_TARGETS,isNativeCommandLight,CSS_TOUCH_PULSE_MS,touchRimFrames,cardLightOffsets,CARD_CONTOUR_MS,CARD_CONTOUR_STAGGER,MAX_CARD_ARRIVALS,cardContourFrames,SELECTION_MS,localRimBox,rimTransition,MAX_OPTICS,MAX_CARDS,MAX_RIMS,MAX_MOTIONS} from '../studio/glass/studio.js';
 import {glassCardMaterial,readCardCorners,bindNativePress,createTouchTap,TOUCH_PULSE} from '../studio/glass/surface.js';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 test('fuentes ópticas originales y licencia MIT',()=>{
@@ -220,4 +220,30 @@ test('GlassButton: fixed layout and page-group commands receive a bounded CSS-on
  assert.match(css,/box-shadow:var\(--st-command-light\),inset 0 1px 0 var\(--st-shine\),0 2px 6px var\(--st-depth\)/);
  assert.match(css,/data-studio-command-glint/);
  assert.match(css,/--studio-command-light-x,0px/);
+});
+
+test('GlassButton: CSS echo of the upstream touch pulse uses only an inert bounded contour',()=>{
+ assert.equal(CSS_TOUCH_PULSE_MS,Math.round(TOUCH_PULSE*1000));assert.equal(CSS_TOUCH_PULSE_MS,160);
+ const frames=touchRimFrames();
+ assert.deepEqual(frames.map(f=>f.offset),[0,.18,.50,1]);
+ assert.deepEqual(frames.at(-1),{offset:1,opacity:0,transform:'none'});
+ assert.ok(frames.every(f=>f.opacity>=0&&f.opacity<=.85));
+ assert.ok(frames.slice(0,-1).every(f=>{const scale=Number(f.transform.match(/^scale\(([\d.]+)\)$/)[1]);return scale>=.985&&scale<=1.015;}));
+ const css=read('studio/glass.css').toString();
+ assert.match(css,/\[data-studio-touch-clip\]\{[^}]*contain:paint;pointer-events:none/);
+ assert.match(css,/\[data-studio-touch-ring\]\{[^}]*opacity:0;pointer-events:none/);
+ assert.match(css,/@media print\{[^}]*\[data-studio-touch-clip\][^}]*display:none!important/);
+});
+
+
+test('Home tool echo: bounded native cards and unchanged compact command budget',()=>{
+ assert.equal(touchEchoBounds({width:420,height:100}),true);
+ assert.equal(touchEchoBounds({width:420,height:101}),false);
+ assert.equal(touchEchoBounds({width:400,height:321.46875},true),true);
+ assert.equal(touchEchoBounds({width:720,height:250},true),true);
+ assert.equal(touchEchoBounds({width:450,height:400},true),true);
+ for(const r of [{width:721,height:80},{width:200,height:401},{width:451,height:400},{width:0,height:40},{width:NaN,height:50},null])assert.equal(touchEchoBounds(r,true),false);
+ const source=read('studio/glass/studio.js').toString();
+ assert.match(source,/if\(command\|\|card\)startTap\(event,node\)/);
+ assert.match(source,/cardArrivals\.has\(node\)/);
 });

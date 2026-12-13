@@ -488,6 +488,45 @@ export async function testStudioGlass({browser,url,file,name}){
    await pointer('pointermove','right','touch');assert.equal(await layout.getAttribute('data-studio-command-glint'),null);
    assert.equal(await layout.getAttribute('aria-pressed'),before.pressed);
    assert.equal(await page.locator('.page-card').count(),3);
+   // Fast complete touches can occur within the same animation frame.
+   // Observe the actual clipped WAAPI decoration without executing any
+   // document command. The real GlassSwap regression below still clicks.
+   const gesture=kind=>layout.evaluate((n,kind)=>{
+    const r=n.getBoundingClientRect(),x=r.left+r.width*.5,y=r.top+r.height*.5;
+    let clicks=0;const onClick=()=>clicks++;n.addEventListener('click',onClick);
+    const fire=(type,id=93,dx=0,primary=true,target=n,pointerType='touch')=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,isPrimary:primary,pointerType,pointerId:id,button:0,clientX:x+dx,clientY:y,buttons:type==='pointerdown'?1:0}));
+    const read=()=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n),range=document.createRange();range.selectNode(n.firstChild);const t=range.getBoundingClientRect();return {geometry:[r.x,r.y,r.width,r.height],label:[t.x-r.x,t.y-r.y,t.width,t.height],ink:s.color,fill:s.backgroundColor,image:s.backgroundImage,scale:s.scale,transform:s.transform,opacity:s.opacity,text:n.textContent,pressed:n.getAttribute('aria-pressed')};};
+    const before=read();
+    try{
+     fire('pointerdown');
+     if(kind==='drag')fire('pointermove',93,11);
+     if(kind==='second')fire('pointerdown',94,0,false);
+     if(kind==='cancel')fire('pointercancel');
+     else if(kind==='outside')fire('pointerup',93,0,true,document.body);
+     else fire('pointerup');
+     const clip=n.querySelector(':scope > [data-studio-touch-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
+     if(!a)return {count:n.querySelectorAll('[data-studio-touch-clip]').length,clicks};
+     a.pause();a.currentTime=32;
+     return {count:n.querySelectorAll('[data-studio-touch-clip]').length,clicks,before,after:read(),inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,contained:getComputedStyle(clip).contain.includes('paint'),duration:a.effect.getTiming().duration,opacity:Number(getComputedStyle(ring).opacity),ringTransform:getComputedStyle(ring).transform,hostAnimations:n.getAnimations().filter(v=>v.effect?.getKeyframes().some(k=>['transform','scale','translate','opacity'].some(p=>p in k))).length};
+    }finally{n.removeEventListener('click',onClick);}
+   },kind);
+   const echo=await gesture('complete');
+   assert.equal(echo.count,1,JSON.stringify(echo));assert.equal(echo.clicks,0);
+   assert.equal(echo.duration,160);assert.equal(echo.inert,true);assert.equal(echo.aria,'true');assert.equal(echo.pointer,'none');assert.equal(echo.contained,true);
+   assert.ok(echo.opacity>.5&&echo.ringTransform!=='none',JSON.stringify(echo));
+   assert.equal(echo.hostAnimations,0);assert.deepEqual(echo.before,echo.after);
+   await page.screenshot({path:'.qa-studio/ui/'+name+'-cristal-touch-echo.png',animations:'allow'});
+   await layout.evaluate(n=>n.querySelector('[data-studio-touch-ring]')?.getAnimations()[0]?.play());
+   await page.waitForFunction(()=>!document.querySelector('[data-studio-touch-clip],[data-studio-touch-static]'));
+   for(const kind of ['drag','second','cancel','outside'])assert.deepEqual(await gesture(kind),{count:0,clicks:0},kind);
+   const second=await gesture('complete');assert.equal(second.count,1);
+   await page.emulateMedia({reducedMotion:'reduce'});
+   await page.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches&&!document.querySelector('[data-studio-touch-clip],[data-studio-touch-static]'));
+   assert.deepEqual(await gesture('complete'),{count:0,clicks:0});
+   await page.emulateMedia({reducedMotion:'no-preference'});
+   await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches&&['webgl','fallback'].includes(document.documentElement.dataset.studioOptics));
+   assert.equal(await layout.getAttribute('aria-pressed'),before.pressed);
+   assert.equal(await page.locator('.page-card').count(),3);
   }
   const pressedBefore=await layout.getAttribute('aria-pressed');
   await page.evaluate(()=>{
@@ -534,7 +573,7 @@ export async function testStudioGlass({browser,url,file,name}){
   await page.waitForFunction(selector=>!document.querySelector(selector).hasAttribute('data-studio-disclosure'),'#exportHelp');
   await page.evaluate(()=>{window.__stopDisclosureAudit();delete window.__stopDisclosureAudit;delete window.__disclosureAudit;});
   await picker.selectOption('classic');
-  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint],[data-studio-card-glint],[data-studio-command-glint]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-schola-glass-active],[data-studio-rim-clip],[data-studio-motion],[data-studio-gleam],[data-studio-disclosure],[data-studio-swap-label],[data-studio-local-sweep],[data-studio-field-glint],[data-studio-card-glint],[data-studio-command-glint],[data-studio-touch-clip],[data-studio-touch-static]'));
   await picker.selectOption('glass');
   // Wait for the browser to propagate the emulated accessibility setting,
   // not just for zero canvases (also true while mounting asynchronously).
@@ -553,4 +592,65 @@ export async function testStudioGlass({browser,url,file,name}){
   assert.deepEqual(errors,[]);
   console.log(name+': Studio Cristal, preferencia, píxeles, documento intacto y exportación PDF correctos.');
  }finally{await context.close();}
+ // A fresh isolated context forces the CSS alternative, including the
+ // first two cards that would normally receive actual shader surfaces.
+ const fallback=await browser.newContext({viewport:{width:820,height:1180},colorScheme:'dark',hasTouch:true,serviceWorkers:'block'});
+ try{
+  await fallback.addInitScript(()=>{
+   const original=HTMLCanvasElement.prototype.getContext;
+   HTMLCanvasElement.prototype.getContext=function(type,...args){return type==='webgl2'?null:original.call(this,type,...args);};
+  });
+  const plain=await fallback.newPage(),fallbackErrors=[];
+  plain.on('pageerror',err=>fallbackErrors.push(err.message));
+  await plain.goto(url);
+  // Use the real native preference control, not the adapter's default
+  // storage key (the application passes its own appearance namespace).
+  await plain.waitForFunction(()=>document.documentElement.dataset.studioStyle==='classic');
+  await plain.locator('#glassStyle').selectOption('glass');
+  await plain.waitForFunction(()=>document.documentElement.dataset.studioStyleChoice==='glass'&&document.documentElement.dataset.studioStyle==='glass');
+  const tool=plain.locator('#home button.tool[data-tool="organize"]');
+  await tool.waitFor();
+  await tool.scrollIntoViewIfNeeded();
+  await plain.waitForFunction(()=>document.documentElement.dataset.studioOptics==='fallback'&&!document.querySelector('[data-studio-card-arrival-clip],[data-schola-optics-canvas]'));
+  const gesture=kind=>tool.evaluate((n,kind)=>{
+   const r=n.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   const state=()=>{const r=n.getBoundingClientRect(),q=n.querySelector('strong').getBoundingClientRect(),s=getComputedStyle(n);return {geometry:[r.x,r.y,r.width,r.height],label:[q.x-r.x,q.y-r.y,q.width,q.height],ink:s.color,fill:s.backgroundColor,image:s.backgroundImage,scale:s.scale,transform:s.transform,opacity:s.opacity,text:n.textContent,tool:n.dataset.tool};};
+   const before=state(),fire=(type,id=93,dx=0,primary=true,target=n)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,isPrimary:primary,pointerType:'touch',pointerId:id,button:0,clientX:x+dx,clientY:y,buttons:type==='pointerdown'?1:0}));
+   let clicks=0;const listener=()=>clicks++;n.addEventListener('click',listener);
+   try{
+    fire('pointerdown');
+    if(kind==='drag'){fire('pointermove',93,15);fire('pointermove');}
+    if(kind==='second')fire('pointerdown',94,0,false);
+    if(kind==='scroll')window.dispatchEvent(new Event('scroll'));
+    if(kind==='cancel')fire('pointercancel');
+    else if(kind==='outside')fire('pointerup',93,0,true,document.body);
+    else fire('pointerup');
+    const clip=n.querySelector(':scope > [data-studio-touch-clip]'),ring=clip?.firstElementChild,a=ring?.getAnimations()[0];
+    if(!a)return {count:document.querySelectorAll('[data-studio-touch-clip]').length,clicks};
+    a.pause();a.currentTime=55;
+    const hit=document.elementFromPoint(x,y);
+    return {count:document.querySelectorAll('[data-studio-touch-clip]').length,clicks,before,after:state(),inert:clip.inert,aria:clip.getAttribute('aria-hidden'),pointer:getComputedStyle(clip).pointerEvents,contained:getComputedStyle(clip).contain.includes('paint'),duration:a.effect.getTiming().duration,opacity:Number(getComputedStyle(ring).opacity),ringTransform:getComputedStyle(ring).transform,hit:n.contains(hit)&&!hit?.closest('[data-studio-touch-clip]')};
+   }finally{n.removeEventListener('click',listener);}
+  },kind);
+  const echo=await gesture('complete');
+  assert.equal(echo.count,1,JSON.stringify(echo));assert.equal(echo.duration,160);assert.ok(echo.opacity>.2&&echo.ringTransform!=='none');
+  assert.deepEqual(echo.before,echo.after);
+  assert.deepEqual([echo.inert,echo.aria,echo.pointer,echo.contained,echo.hit,echo.clicks],[true,'true','none',true,true,0]);
+  await plain.screenshot({path:'.qa-studio/ui/'+name+'-cristal-home-touch-echo.png',animations:'allow'});
+  await tool.evaluate(n=>n.querySelector('[data-studio-touch-ring]')?.getAnimations()[0]?.play());
+  await plain.waitForFunction(()=>!document.querySelector('[data-studio-touch-clip],[data-studio-touch-static]'));
+  for(const kind of ['drag','second','cancel','outside','scroll'])assert.deepEqual(await gesture(kind),{count:0,clicks:0},kind);
+  await tool.evaluate(n=>n.setAttribute('aria-busy','true'));
+  assert.deepEqual(await gesture('complete'),{count:0,clicks:0});
+  await tool.evaluate(n=>n.removeAttribute('aria-busy'));
+  await plain.emulateMedia({reducedMotion:'reduce'});
+  await plain.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+  assert.deepEqual(await gesture('complete'),{count:0,clicks:0});
+  await plain.emulateMedia({reducedMotion:'no-preference'});
+  await plain.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches&&document.documentElement.dataset.studioOptics==='fallback');
+  await tool.press('Enter');
+  await plain.waitForFunction(()=>!document.querySelector('#home').getClientRects().length&&!document.querySelector('[data-studio-touch-clip]'));
+  assert.equal(await plain.locator('#home').isVisible(),false);
+  assert.deepEqual(fallbackErrors,[]);
+ }finally{await fallback.close();}
 }
