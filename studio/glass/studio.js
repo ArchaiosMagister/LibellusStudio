@@ -130,6 +130,13 @@ export const CARD_CONTOUR_TARGET='#home button.tool[data-tool]';
 export function isNativeCardLight(node){
  return Boolean(node?.matches?.(CARD_CONTOUR_TARGET)&&!node.closest(EXCLUDED)&&!node.matches(':disabled,[aria-disabled="true"]')&&!node.querySelector('input,textarea,select,button,a[href],iframe,[contenteditable],canvas:not([data-schola-optics-canvas])'));
 }
+// Match the existing home-tool contour's area budget; allow taller
+// cards in the compact/mobile layout without adding another renderer.
+export function touchEchoBounds(rect,card=false){
+ if(!rect||![rect.width,rect.height].every(Number.isFinite)||rect.width<=2||rect.height<=2)return false;
+ const [w,h,area]=card?[720,400,180000]:[420,100,42000];
+ return rect.width<=w&&rect.height<=h&&rect.width*rect.height<=area;
+}
 export function cardLightOffsets(rect,x,y){
  const p=fieldLightOffsets(rect,x,y);
  return p?{x:p.x*5/3,y:p.y*2}:null;
@@ -452,6 +459,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
   if(css.display==='contents'||css.display==='inline'||css.position==='static'&&[...host.querySelectorAll(':scope > :not([data-schola-optics-canvas])')].some(n=>['absolute','fixed','sticky'].includes(getComputedStyle(n).position)))return false;
   // Do not run two optical owners on the same host during arrival.
   if(gleam?.node===host)removeGleam();
+  if(pendingTap?.node===host||touchRim?.node===host)clearTouchFeedback();
   release(host);
   const clip=doc.createElement('span'),ring=doc.createElement('span');
   clip.dataset.studioCardArrivalClip='';clip.setAttribute('aria-hidden','true');clip.setAttribute('data-glass-skip','');clip.inert=true;
@@ -488,16 +496,20 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  }
  function clearTouchFeedback(){cancelTap();clearTouchRim();}
  function touchEligible(node){
-  if(!commandLightEligible(node)||choice==='classic'||suspended||!node.isConnected||
-   !['webgl','fallback'].includes(root.dataset.studioOptics)||popup||
+  if(!node||!node.isConnected||choice==='classic'||suspended||popup||
+   !['webgl','fallback'].includes(root.dataset.studioOptics)||
    [motion,transparency,contrast,forced].some(q=>q.matches||matchMedia(q.media).matches))return false;
-  return !node.closest('[data-schola-optics-host],[data-schola-optics-ready]')&&
+  const card=node.matches(CARD_CONTOUR_TARGET);
+  if(card?(!motionAllowed()||!isNativeCardLight(node)||cardArrivals.has(node)||node.matches('[aria-busy="true"]')||
+    doc.activeElement?.matches('select')||node.closest('[data-studio-motion],[data-studio-rim]')||node.querySelector('[data-schola-optics-host],[data-schola-optics-canvas]')):
+    !commandLightEligible(node))return false;
+  return touchEchoBounds(rect(node),card)&&!node.closest('[data-schola-optics-host],[data-schola-optics-ready]')&&
    ![...animations.keys()].some(n=>n===node||n.contains(node)||node.contains(n));
  }
  function animateTouchRim(node){
   if(!touchEligible(node)||!node.animate||animations.size+(swap?1:0)+(popup?1:0)>=MAX_MOTIONS)return false;
   const r=rect(node),style=getComputedStyle(node);
-  if(!r||r.width>420||r.height>100||r.width*r.height>42000||style.display==='contents'||style.display==='inline')return false;
+  if(!touchEchoBounds(r,node.matches(CARD_CONTOUR_TARGET))||style.display==='contents'||style.display==='inline')return false;
   if(style.position==='static'&&[...node.querySelectorAll('*')].some(n=>['absolute','fixed','sticky'].includes(getComputedStyle(n).position)))return false;
   clearTouchRim();
   if(style.position==='static'){
@@ -575,7 +587,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
    removeGleam();if(!field&&!card&&!command&&getComputedStyle(node).backgroundImage!=='none')return;
    gleam={node,field:Boolean(field),card,command,vars:vars(node,field?FIELD_GLEAM:card?CARD_GLEAM:command?COMMAND_GLEAM:GLEAM)};
   }
-  if(command)startTap(event,node);
+  if(command||card)startTap(event,node);
   point={x:event.clientX,y:event.clientY};if(!gleamFrame)gleamFrame=requestAnimationFrame(paintGleam);
  }
  function leave(event){
@@ -642,7 +654,7 @@ export function createStudioGlass(picker,{key=STYLE_KEY}={}){
  if(layout)observer.observe(layout,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-pressed','disabled','hidden']});
  // Observe stable option/control nodes only, not PDF/page thumbnail DOM.
  for(const node of doc.querySelectorAll('#home,#workspace,#wordWorkspace,#statusBar,header .header-tools>button,#home .tool,'+GROUPS+','+GROUPS.split(',').map(s=>s+'>button').join(',')+','+DISCLOSURES))
-  observer.observe(node,{attributes:true,attributeFilter:['hidden','open','class','disabled','aria-checked','aria-pressed','data-kind']});
+  observer.observe(node,{attributes:true,attributeFilter:['hidden','open','class','disabled','aria-disabled','aria-busy','aria-checked','aria-pressed','data-kind']});
  picker.addEventListener('change',()=>{clearTouchFeedback();if(gleam?.command)removeGleam();stopPopup();if(MODES.has(picker.value)){choice=picker.value;try{localStorage.setItem(key,choice);}catch{}}render();},{signal});
  for(const q of [motion,transparency,contrast,forced])q.addEventListener('change',()=>{clearTouchFeedback();schedule();},{signal});
  doc.addEventListener('click',event=>{
