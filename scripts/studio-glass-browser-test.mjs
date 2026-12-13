@@ -599,11 +599,15 @@ export async function testStudioGlass({browser,url,file,name}){
   await fallback.addInitScript(()=>{
    const original=HTMLCanvasElement.prototype.getContext;
    HTMLCanvasElement.prototype.getContext=function(type,...args){return type==='webgl2'?null:original.call(this,type,...args);};
-   localStorage.setItem('libellus-studio:v1:glass-style','glass');
   });
   const plain=await fallback.newPage(),fallbackErrors=[];
   plain.on('pageerror',err=>fallbackErrors.push(err.message));
   await plain.goto(url);
+  // Use the real native preference control, not the adapter's default
+  // storage key (the application passes its own appearance namespace).
+  await plain.waitForFunction(()=>document.documentElement.dataset.studioStyle==='classic');
+  await plain.locator('#glassStyle').selectOption('glass');
+  await plain.waitForFunction(()=>document.documentElement.dataset.studioStyleChoice==='glass'&&document.documentElement.dataset.studioStyle==='glass');
   const tool=plain.locator('#home button.tool[data-tool="organize"]');
   await tool.waitFor();
   await tool.scrollIntoViewIfNeeded();
